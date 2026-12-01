@@ -3,11 +3,11 @@ compatibility_date = "2024-09-25"
 compatibility_flags = ["nodejs_compat"]
 pages_build_output_dir = ".vercel/output/static"
 
-# D1 database binding
+# D1 database binding - isolated Preview database
 [[d1_databases]]
 binding = "DB"
-database_name = "fitpilot_db"
-database_id = "6902d8a0-e1ad-4d10-9f59-409f35ac8868"
+database_name = "fitpilot_db_preview"
+database_id = "8bb17311-926c-4dcf-bb56-f09c9332218e"
 
 # Cloudflare Workers AI binding (coach + meal photo analysis)
 [ai]
