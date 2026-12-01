@@ -1,44 +1,43 @@
-import { redirect } from "next/navigation";
-import { auth } from "@/lib/auth";
-import { getDb } from "@/lib/cf";
-import { getOrCreateSettings, getProfile } from "@/lib/db";
-import { getDictionary, type Locale } from "@/i18n";
-import Nav from "@/components/Nav";
-import SettingsForm from "@/components/SettingsForm";
+import { requirePageViewer } from "@/lib/viewer";
+import { getDb, getVar } from "@/lib/cf";
+import { getActiveNutritionTarget, getOrCreateSettings } from "@/lib/db";
+import { listMemory, listNotifications } from "@/lib/repo/coach";
+import { L } from "@/lib/i18n-inline";
+import AppShell, { PageHeader } from "@/components/AppShell";
+import SettingsPanel from "@/components/settings/SettingsPanel";
 
 export const runtime = "edge";
 
 export default async function SettingsPage() {
-  const session = await auth();
-  if (!session?.user?.id) redirect("/login");
-  const userId = session.user.id;
-  const locale = (session.user.locale as Locale) ?? "he";
-  const t = getDictionary(locale);
+  const viewer = await requirePageViewer();
+  const lang = viewer.locale;
   const db = getDb();
-
-  const profile = await getProfile(db, userId);
-  if (!profile?.onboarding_completed_at) redirect("/onboarding");
-
-  const settings = await getOrCreateSettings(db, userId);
-
+  const [settings, target, memory, notifications] = await Promise.all([
+    getOrCreateSettings(db, viewer.userId),
+    getActiveNutritionTarget(db, viewer.userId),
+    listMemory(db, viewer.userId),
+    listNotifications(db, viewer.userId, 10),
+  ]);
   return (
-    <main className="min-h-screen pb-24 px-4 pt-6 max-w-md mx-auto">
-      <h1 className="text-lg font-bold mb-4">{t.settings}</h1>
-
-      <SettingsForm
-        t={t}
-        initialLocale={locale}
-        initialTrackingDepth={profile.tracking_depth}
-        initialSettings={{
-          notificationsEnabled: settings.notifications_enabled === 1,
-          proactiveCoachingEnabled: settings.proactive_coaching_enabled === 1,
-          workoutReminders: settings.workout_reminders === 1,
-          nutritionReminders: settings.nutrition_reminders === 1,
-          checkinReminders: settings.checkin_reminders === 1,
+    <AppShell lang={lang} active={null}>
+      <PageHeader title={L(lang, "הגדרות", "Settings")} subtitle={viewer.email} />
+      <SettingsPanel
+        lang={lang}
+        name={viewer.displayName ?? ""}
+        settings={settings}
+        profile={{
+          dietary_prefs: viewer.profile.dietary_prefs,
+          allergies: viewer.profile.allergies,
+          training_days_per_week: viewer.profile.training_days_per_week,
+          equipment: viewer.profile.equipment,
+          activity_level: viewer.profile.activity_level,
+          timezone: viewer.tz,
         }}
+        target={target ? { calories: target.calories_kcal, protein: target.protein_g, carbs: target.carbs_g, fat: target.fat_g } : null}
+        memory={memory}
+        notifications={notifications as Array<{ id: string; title: string; status: string; created_at: string }>}
+        pushConfigured={!!getVar("VAPID_PUBLIC_KEY") && !!getVar("VAPID_PRIVATE_KEY")}
       />
-
-      <Nav t={t} active="settings" />
-    </main>
+    </AppShell>
   );
 }

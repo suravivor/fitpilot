@@ -9,10 +9,21 @@ binding = "DB"
 database_name = "fitpilot_db"
 database_id = "6902d8a0-e1ad-4d10-9f59-409f35ac8868"
 
-# Cloudflare Workers AI binding (free tier, used for the AI Coach)
+# Cloudflare Workers AI binding (coach + meal photo analysis)
 [ai]
 binding = "AI"
 
-# Environment variables (set real secrets with `wrangler pages secret put`)
+# R2 bucket for meal photos — OPTIONAL. The app works without it (photos
+# are analysed but not kept). To enable: create the bucket first
+#   npx wrangler r2 bucket create fitpilot-photos
+# then uncomment these three lines and redeploy. (Deploying with the
+# binding uncommented before the bucket exists fails the deployment.)
+# [[r2_buckets]]
+# binding = "PHOTOS"
+# bucket_name = "fitpilot-photos"
+
+# Non-secret environment variables. Secrets (AUTH_SECRET, VAPID_PRIVATE_KEY,
+# CRON_SECRET) are set with `wrangler pages secret put` — see DEPLOY.md.
 [vars]
 AUTH_TRUST_HOST = "true"
+VAPID_SUBJECT = "mailto:fitpilot@example.com"

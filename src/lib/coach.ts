@@ -10,6 +10,7 @@
 //
 // `Ai` here is the ambient global type from @cloudflare/workers-types
 // (enabled via tsconfig's `types`), matching what `getAi()` in cf.ts returns.
+import { runText } from "./ai/run";
 
 export interface DailyCoachContext {
   locale: "he" | "en";
@@ -24,27 +25,20 @@ export interface DailyCoachContext {
   mealCountToday: number;
 }
 
-const MODEL = "@cf/meta/llama-3.1-8b-instruct";
-
+// 1.x called @cf/meta/llama-3.1-8b-instruct directly; Cloudflare retired it.
+// Now goes through the shared adapter (active models, fallbacks, timeouts).
 export async function runCoachModel(ai: Ai, systemPrompt: string, userPrompt: string): Promise<string> {
-  try {
-    const response = await ai.run(MODEL, {
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userPrompt },
-      ],
-      max_tokens: 300,
-    });
-    // Workers AI text-generation responses are `{ response: string }`.
-    const text = (response as { response?: string }).response;
-    return text?.trim() ?? "";
-  } catch {
-    // Fail soft: callers treat "" the same as "model had nothing to add" and
-    // fall back to either skipping the insight or a deterministic string —
-    // a transient model/binding failure must never 500 the whole route or
-    // block a recommendation whose numbers were already decided in code.
-    return "";
-  }
+  // Fail soft: callers treat "" as "model had nothing to add" and fall back
+  // to skipping the insight or a deterministic string.
+  const res = await runText(
+    ai,
+    [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userPrompt },
+    ],
+    { maxTokens: 300 }
+  ).catch(() => null);
+  return res?.text.trim() ?? "";
 }
 
 function systemPromptFor(locale: "he" | "en"): string {

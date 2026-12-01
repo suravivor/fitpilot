@@ -3,12 +3,13 @@ import { z } from "zod";
 import { getDb } from "@/lib/cf";
 import { createUser, getUserByEmail } from "@/lib/db";
 import { hashPassword } from "@/lib/auth";
+import { PepperMissingError } from "@/lib/password";
 
 export const runtime = "edge";
 
 const schema = z.object({
   email: z.string().email(),
-  password: z.string().min(8, "Password must be at least 8 characters"),
+  password: z.string().min(8, "Password must be at least 8 characters").max(200),
 });
 
 export async function POST(req: Request) {
@@ -24,7 +25,16 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "EMAIL_TAKEN" }, { status: 409 });
   }
 
-  const passwordHash = await hashPassword(parsed.data.password);
+  let passwordHash: string;
+  try {
+    passwordHash = await hashPassword(parsed.data.password);
+  } catch (e) {
+    if (e instanceof PepperMissingError) {
+      console.error("[signup] PASSWORD_PEPPER is not configured");
+      return NextResponse.json({ error: "SERVER_NOT_CONFIGURED" }, { status: 503 });
+    }
+    throw e;
+  }
   const user = await createUser(db, parsed.data.email, passwordHash);
 
   return NextResponse.json({ ok: true, userId: user.id });

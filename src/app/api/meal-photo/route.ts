@@ -1,126 +1,59 @@
-import { NextResponse } from "next/server";
-import { getAi, getDb } from "@/lib/cf";
-import { auth } from "@/lib/auth";
-import { createMealPhoto, setMealPhotoAiResponse } from "@/lib/db";
-import type { Locale } from "@/i18n";
+import { getAi, getDb, getPhotos } from "@/lib/cf";
+import { fail, json, withViewer } from "@/lib/api";
+import { countRecentPhotos, createPhoto, saveAnalysis } from "@/lib/repo/photos";
+import { getCorrections, loadCandidateFoods } from "@/lib/repo/foods";
+import { analyze, detectFromPhoto } from "@/lib/food/analyze";
 
 export const runtime = "edge";
 
-// Workers AI vision-language model — free tier, no external key. It's not
-// as strong as a dedicated food-recognition model, so the prompt asks it
-// to be conservative and the response is ALWAYS treated as an estimate the
-// user must confirm/edit (spec: "Never present visual estimates as exact
-// measurements").
-const VISION_MODEL = "@cf/llava-hf/llava-1.5-7b-hf";
+// The client sends ~100–350 KB (1024px JPEG). The cap protects the 10 ms CPU budget
+// (base64 encoding for the model) from oversized uploads by old clients or scripts.
+const MAX_BYTES = 1.5 * 1024 * 1024;
+const DAILY_LIMIT = 60; // protects the AI budget against loops/abuse
 
-interface DetectedFood {
-  name: string;
-  quantity: number;
-  unit: string;
-  calories: number;
-  protein: number;
-  carbs: number;
-  fat: number;
-  confidence: "HIGH" | "MEDIUM" | "LOW";
-  preparation: "raw" | "cooked" | "unspecified";
-}
-
-function buildPrompt(locale: Locale): string {
-  return (
-    "You are a food-photo analysis assistant. Look at this meal photo and identify each distinct food item. " +
-    "For each item estimate: name, quantity, unit (prefer grams), calories, protein (g), carbs (g), fat (g), " +
-    "a confidence level (HIGH, MEDIUM, or LOW) based on how clearly you can see it, and whether it appears " +
-    "raw or cooked (use \"unspecified\" if it doesn't apply, e.g. for a packaged/processed food). " +
-    "If you cannot tell the preparation method or exact portion, mark confidence LOW rather than guessing HIGH. " +
-    "Respond with ONLY a JSON array, no other text, in this exact shape: " +
-    '[{"name": string, "quantity": number, "unit": string, "calories": number, "protein": number, "carbs": number, "fat": number, "confidence": "HIGH"|"MEDIUM"|"LOW", "preparation": "raw"|"cooked"|"unspecified"}]' +
-    (locale === "he" ? " Food names should be in Hebrew." : "")
-  );
-}
-
-function tryParseFoods(raw: string): DetectedFood[] | null {
-  try {
-    // Model sometimes wraps JSON in prose or code fences — extract the array.
-    const match = raw.match(/\[[\s\S]*\]/);
-    const jsonStr = match ? match[0] : raw;
-    const parsed = JSON.parse(jsonStr);
-    if (!Array.isArray(parsed)) return null;
-    return parsed
-      .filter((f) => f && typeof f.name === "string")
-      .map((f) => ({
-        name: String(f.name),
-        quantity: Number(f.quantity) || 0,
-        unit: String(f.unit || "g"),
-        calories: Number(f.calories) || 0,
-        protein: Number(f.protein) || 0,
-        carbs: Number(f.carbs) || 0,
-        fat: Number(f.fat) || 0,
-        confidence: ["HIGH", "MEDIUM", "LOW"].includes(f.confidence) ? f.confidence : "LOW",
-        preparation: ["raw", "cooked", "unspecified"].includes(f.preparation) ? f.preparation : "unspecified",
-      }));
-  } catch {
-    return null;
-  }
-}
-
-export async function POST(req: Request) {
-  const session = await auth();
-  const userId = session?.user?.id;
-  if (!userId) return NextResponse.json({ error: "UNAUTHENTICATED" }, { status: 401 });
-
-  const locale = (session?.user?.locale as Locale) ?? "he";
-
-  const formData = await req.formData().catch(() => null);
-  const file = formData?.get("photo");
-  if (!file || !(file instanceof File)) {
-    return NextResponse.json({ error: "NO_PHOTO" }, { status: 400 });
-  }
-
-  const arrayBuffer = await file.arrayBuffer();
-  const imageBytes = [...new Uint8Array(arrayBuffer)];
+/**
+ * Photo → items + grams (AI) → database match → deterministic macros.
+ * Nothing is logged here; the client shows the confirmation screen and
+ * calls /api/meal-photo/confirm.
+ */
+export const POST = withViewer(async ({ viewer, req }) => {
+  const form = await req.formData().catch(() => null);
+  const file = form?.get("photo");
+  if (!file || typeof file === "string") return fail("NO_PHOTO", 400);
+  const type = (file as File).type || "image/jpeg";
+  if (!/^image\/(jpeg|png|webp|heic|heif)$/.test(type)) return fail("UNSUPPORTED_TYPE", 415);
+  if ((file as File).size > MAX_BYTES) return fail("TOO_LARGE", 413);
 
   const db = getDb();
-  const ai = getAi();
+  if ((await countRecentPhotos(db, viewer.userId)) >= DAILY_LIMIT) return fail("DAILY_LIMIT", 429);
 
-  // Store a reference (no R2 bucket wired in Milestone 1 — storage_key is a
-  // placeholder id; wiring real object storage is a follow-up, not a
-  // blocker for proving the analyze → confirm → log loop end to end).
-  const photo = await createMealPhoto(db, userId, `pending-r2/${Date.now()}-${file.name}`);
+  const bytes = new Uint8Array(await (file as File).arrayBuffer());
+  const photo = await createPhoto(db, getPhotos(), viewer.userId, bytes, type);
 
-  let detected: DetectedFood[] = [];
-  let rawResponse = "";
-  try {
-    const result = await ai.run(VISION_MODEL, {
-      image: imageBytes,
-      prompt: buildPrompt(locale),
-      max_tokens: 512,
-    });
-    rawResponse = (result as { description?: string; response?: string }).description ??
-      (result as { response?: string }).response ??
-      JSON.stringify(result);
-    detected = tryParseFoods(rawResponse) ?? [];
-  } catch (err) {
-    rawResponse = `ERROR: ${String(err)}`;
+  const detection = await detectFromPhoto(getAi(), bytes, type);
+  if (!detection.parsed) {
+    await saveAnalysis(db, viewer.userId, photo.id, detection.model, detection.text || detection.errors.join("\n"), null);
+    // Honest failure: no guessed numbers. The client offers "describe in words" / manual entry.
+    return json({ photoId: photo.id, status: "ANALYSIS_FAILED", photoStored: photo.stored === 1 });
+  }
+  if (!detection.parsed.isFood || detection.parsed.items.length === 0) {
+    await saveAnalysis(db, viewer.userId, photo.id, detection.model, detection.text, { notFood: true });
+    return json({ photoId: photo.id, status: "NOT_FOOD", photoStored: photo.stored === 1 });
   }
 
-  await setMealPhotoAiResponse(db, photo.id, rawResponse);
+  const [foods, corrections] = await Promise.all([
+    loadCandidateFoods(db, viewer.userId),
+    getCorrections(db, viewer.userId, detection.parsed.items.flatMap((i) => [i.name_he, i.name_en ?? ""])),
+  ]);
+  const analysis = analyze(detection.parsed.items, foods, corrections, viewer.locale);
+  await saveAnalysis(db, viewer.userId, photo.id, detection.model, detection.text, { ...analysis, notes: detection.parsed.notes });
 
-  if (detected.length === 0) {
-    // Uncertainty handling: ask rather than invent (spec's core Meal Vision rule).
-    return NextResponse.json({
-      photoId: photo.id,
-      foods: [],
-      clarificationNeeded: true,
-      clarificationQuestion:
-        locale === "he"
-          ? "לא הצלחתי לזהות בבירור מה יש בתמונה. אפשר לתאר את המנה במילים?"
-          : "I couldn't clearly identify what's in the photo. Can you describe the meal in words?",
-    });
-  }
-
-  return NextResponse.json({
+  return json({
     photoId: photo.id,
-    foods: detected,
-    clarificationNeeded: false,
+    status: "OK",
+    photoStored: photo.stored === 1,
+    model: detection.model,
+    notes: detection.parsed.notes,
+    analysis,
   });
-}
+});

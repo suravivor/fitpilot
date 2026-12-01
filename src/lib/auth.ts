@@ -4,8 +4,9 @@
 // store by default).
 import NextAuth, { type DefaultSession } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
-import bcrypt from "bcryptjs";
-import { getDb } from "./cf";
+import { getDb, getVar } from "./cf";
+import { hashPasswordWith, verifyPasswordWith, type VerifyResult } from "./password";
+import { clearFailures, clientIp, isLimited, loginLimits, recordFailure } from "./ratelimit";
 import { getUserByEmail } from "./db";
 
 declare module "next-auth" {
@@ -28,17 +29,27 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         email: { label: "Email", type: "email" },
         password: { label: "Password", type: "password" },
       },
-      authorize: async (credentials) => {
+      authorize: async (credentials, request) => {
         const email = credentials?.email as string | undefined;
         const password = credentials?.password as string | undefined;
-        if (!email || !password) return null;
+        if (!email || !password || password.length > 200) return null;
 
         const db = getDb();
-        const user = await getUserByEmail(db, email);
-        if (!user) return null;
+        const limits = loginLimits(email, clientIp(request));
+        // Checked before hashing: a locked-out attacker costs almost no CPU.
+        if (await isLimited(db, limits)) {
+          console.warn("[auth] sign-in rate limited");
+          return null;
+        }
 
-        const valid = await bcrypt.compare(password, user.password_hash);
-        if (!valid) return null;
+        const user = await getUserByEmail(db, email);
+        const result = user ? await verifyPassword(password, user.password_hash) : null;
+        if (!user || !result?.ok) {
+          if (result && !result.ok && result.reason === "legacy_hash") console.warn("[auth] legacy bcrypt hash rejected", user?.id);
+          await recordFailure(db, limits);
+          return null;
+        }
+        await clearFailures(db, limits[0].key);
 
         return {
           id: user.id,
@@ -68,6 +79,11 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
   trustHost: true,
 });
 
+/** PBKDF2-SHA256 + pepper (see src/lib/password.ts). Throws if PASSWORD_PEPPER is not configured. */
 export async function hashPassword(password: string): Promise<string> {
-  return bcrypt.hash(password, 10);
+  return hashPasswordWith(password, getVar("PASSWORD_PEPPER"));
+}
+
+export async function verifyPassword(password: string, stored: string): Promise<VerifyResult> {
+  return verifyPasswordWith(password, stored, getVar("PASSWORD_PEPPER"));
 }

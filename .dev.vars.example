@@ -1,0 +1,5 @@
+AUTH_SECRET=change-me-to-a-long-random-string
+VAPID_PUBLIC_KEY=
+VAPID_PRIVATE_KEY=
+CRON_SECRET=
+PASSWORD_PEPPER=

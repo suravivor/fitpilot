@@ -3,88 +3,162 @@
 @tailwind utilities;
 
 /*
- * FitPilot palette — chosen for a daily-use coaching app, not a generic
- * SaaS dashboard:
- *  - a pale sage "paper" background instead of white or cream (health /
- *    growth without tipping into either of the two most common AI-generated
- *    defaults)
- *  - each macro gets its OWN color used consistently everywhere (badges,
- *    bars, numbers) so color carries meaning at a glance, not just the one
- *    recycled accent blue every value used to share
- *  - flat surfaces with a hairline border instead of the identical
- *    rounded-card-plus-soft-shadow treatment — calmer, more "steady coach",
- *    less "bouncy product demo"
+ * FitPilot 2.0 design tokens.
+ *  - Paper: a cool sage-tinted white (not cream, not pure white) — calm,
+ *    "health" without the usual SaaS look.
+ *  - Coral is the energy colour: calories, primary actions, training.
+ *  - Sage carries success, recovery and the coach's voice.
+ *  - Each macro owns one colour everywhere (indigo protein, amber carbs,
+ *    teal fat), so colour carries meaning at a glance.
+ *  - Numbers are set in Karantina (condensed, athletic) — the one bold
+ *    typographic move; everything else is Rubik.
+ * Values are RGB triplets so Tailwind opacity modifiers work.
  */
 :root {
-  --color-bg: #f1f6f2;
-  --color-surface: #ffffff;
-  --color-border: #dce6df;
-  --color-text: #12231b;
-  --color-muted: #5b6b61;
-  --color-accent: #ff5a36;
-  --color-accent-strong: #e2461f;
+  --paper: 244 247 245;
+  --surface: 255 255 255;
+  --surface-2: 236 242 238;
+  --line: 221 230 224;
+  --ink: 19 34 27;
+  --muted: 94 110 101;
+  --coral: 255 90 54;
+  --coral-strong: 226 66 30;
+  --coral-soft: 255 232 225;
+  --on-coral: 255 255 255;
+  --sage: 52 117 84;
+  --sage-soft: 221 236 227;
+  --protein: 67 87 232;
+  --protein-soft: 228 232 253;
+  --carbs: 214 138 18;
+  --carbs-soft: 252 240 214;
+  --fat: 13 150 140;
+  --fat-soft: 214 242 238;
+  --warn: 196 124 18;
+  --bad: 206 56 56;
+  color-scheme: light;
+}
 
-  --color-protein: #22734f;
-  --color-carbs: #e2992b;
-  --color-fat: #7c5cd4;
-  --color-calories: #ff5a36;
 
-  --color-good: #22734f;
-  --color-warn: #e2992b;
-  --color-bad: #d23c3c;
+:root[data-theme="dark"] {
+  --paper: 15 23 20;
+  --surface: 24 34 30;
+  --surface-2: 31 43 38;
+  --line: 44 58 51;
+  --ink: 236 243 238;
+  --muted: 154 174 162;
+  --coral: 255 115 82;
+  --coral-strong: 255 106 69;
+  --coral-soft: 66 33 25;
+  --on-coral: 34 16 10;
+  --sage: 111 181 143;
+  --sage-soft: 30 52 41;
+  --protein: 135 150 255;
+  --protein-soft: 34 39 77;
+  --carbs: 242 179 71;
+  --carbs-soft: 62 46 18;
+  --fat: 44 198 184;
+  --fat-soft: 16 55 52;
+  --warn: 240 180 80;
+  --bad: 240 100 100;
+  color-scheme: dark;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --color-bg: #0e1713;
-    --color-surface: #172420;
-    --color-border: #28392f;
-    --color-text: #eef4ef;
-    --color-muted: #9bb0a2;
-    --color-accent: #ff7a5c;
-    --color-accent-strong: #ff9579;
-
-    --color-protein: #4cae82;
-    --color-carbs: #f0b85c;
-    --color-fat: #a58cec;
-    --color-calories: #ff7a5c;
-
-    --color-good: #4cae82;
-    --color-warn: #f0b85c;
-    --color-bad: #ea5c5c;
+  :root[data-theme="system"] {
+    --paper: 15 23 20;
+    --surface: 24 34 30;
+    --surface-2: 31 43 38;
+    --line: 44 58 51;
+    --ink: 236 243 238;
+    --muted: 154 174 162;
+    --coral: 255 115 82;
+    --coral-strong: 255 106 69;
+    --coral-soft: 66 33 25;
+    --on-coral: 34 16 10;
+    --sage: 111 181 143;
+    --sage-soft: 30 52 41;
+    --protein: 135 150 255;
+    --protein-soft: 34 39 77;
+    --carbs: 242 179 71;
+    --carbs-soft: 62 46 18;
+    --fat: 44 198 184;
+    --fat-soft: 16 55 52;
+    --warn: 240 180 80;
+    --bad: 240 100 100;
+    color-scheme: dark;
   }
 }
 
-:root[data-theme="dark"] {
-  --color-bg: #0e1713;
-  --color-surface: #172420;
-  --color-border: #28392f;
-  --color-text: #eef4ef;
-  --color-muted: #9bb0a2;
-  --color-accent: #ff7a5c;
-  --color-accent-strong: #ff9579;
+html {
+  -webkit-tap-highlight-color: transparent;
+  text-size-adjust: 100%;
+}
 
-  --color-protein: #4cae82;
-  --color-carbs: #f0b85c;
-  --color-fat: #a58cec;
-  --color-calories: #ff7a5c;
-
-  --color-good: #4cae82;
-  --color-warn: #f0b85c;
-  --color-bad: #ea5c5c;
+html, body {
+  overflow-x: clip;
 }
 
 body {
-  background: var(--color-bg);
-  color: var(--color-text);
+  background: rgb(var(--paper));
+  color: rgb(var(--ink));
+  font-feature-settings: "tnum" 1;
 }
 
 * {
-  border-color: var(--color-border);
+  border-color: rgb(var(--line));
+}
+
+/* Condensed athletic numerals for every prominent number. */
+.num {
+  font-family: Karantina, Rubik, system-ui, sans-serif;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 0.9;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Numbers and units stay left-to-right inside RTL text. */
+.ltr {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+:focus-visible {
+  outline: 2.5px solid rgb(var(--coral));
+  outline-offset: 2px;
+  border-radius: 10px;
+}
+
+input,
+textarea,
+select {
+  font-size: 16px; /* prevents iOS zoom on focus */
+}
+
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: textfield;
+}
+
+.safe-bottom {
+  padding-bottom: max(env(safe-area-inset-bottom), 0px);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  scrollbar-width: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+  *,
+  *::before,
+  *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;

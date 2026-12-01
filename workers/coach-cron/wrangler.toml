@@ -1,0 +1,13 @@
+name = "fitpilot-coach-cron"
+main = "index.js"
+compatibility_date = "2024-09-25"
+
+# Every 15 minutes (UTC). The app decides per user what (if anything) is due.
+[triggers]
+crons = ["*/15 * * * *"]
+
+[vars]
+APP_URL = "https://fitpilot.pages.dev"
+
+# Secret (same value as the Pages project's CRON_SECRET):
+#   npx wrangler secret put CRON_SECRET

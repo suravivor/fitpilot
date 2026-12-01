@@ -1,12 +1,13 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getDb } from "@/lib/cf";
-import { getUserId } from "@/lib/session";
-import { listSavedMeals, saveMealTemplate } from "@/lib/db";
+import { fail, json, readJson, withViewer } from "@/lib/api";
+import { listSavedMeals, saveMealTemplate, type NewMealItem } from "@/lib/db";
+import { getMeal } from "@/lib/repo/meals";
 
 export const runtime = "edge";
 
 const itemSchema = z.object({
+  food_item_id: z.string().nullable().optional(),
   food_name: z.string().min(1),
   quantity: z.number().positive(),
   unit: z.string().default("g"),
@@ -17,34 +18,48 @@ const itemSchema = z.object({
 });
 
 const schema = z.object({
-  name: z.string().min(1),
+  name: z.string().trim().min(1).max(80),
   kind: z.enum(["favorite", "repeated", "custom"]).default("favorite"),
-  items: z.array(itemSchema).min(1),
+  fromMealId: z.string().optional(),
+  items: z.array(itemSchema).min(1).max(30).optional(),
 });
 
-export async function GET() {
-  const userId = await getUserId();
-  if (!userId) return NextResponse.json({ error: "UNAUTHENTICATED" }, { status: 401 });
-
-  const db = getDb();
-  const savedMeals = await listSavedMeals(db, userId);
-  return NextResponse.json({
-    savedMeals: savedMeals.map((m) => ({ ...m, items: JSON.parse(m.items_json) })),
+export const GET = withViewer(async ({ viewer }) => {
+  const savedMeals = await listSavedMeals(getDb(), viewer.userId);
+  return json({
+    savedMeals: savedMeals.map((m) => {
+      let items: NewMealItem[] = [];
+      try {
+        items = JSON.parse(m.items_json);
+      } catch {}
+      const totals = items.reduce(
+        (a, i) => ({ calories: a.calories + i.calories_kcal, protein: a.protein + i.protein_g }),
+        { calories: 0, protein: 0 }
+      );
+      return { id: m.id, name: m.name, kind: m.kind, use_count: m.use_count, items, calories: Math.round(totals.calories), protein: Math.round(totals.protein) };
+    }),
   });
-}
+});
 
-export async function POST(req: Request) {
-  const userId = await getUserId();
-  if (!userId) return NextResponse.json({ error: "UNAUTHENTICATED" }, { status: 401 });
-
-  const body = await req.json().catch(() => null);
-  const parsed = schema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Invalid input" }, { status: 400 });
-  }
-
+export const POST = withViewer(async ({ viewer, req }) => {
+  const body = await readJson(req, schema);
   const db = getDb();
-  const saved = await saveMealTemplate(db, userId, parsed.data.name, parsed.data.kind, parsed.data.items);
-
-  return NextResponse.json({ ok: true, saved });
-}
+  let items: NewMealItem[] | undefined = body.items as NewMealItem[] | undefined;
+  if (body.fromMealId) {
+    const meal = await getMeal(db, viewer.userId, body.fromMealId);
+    if (!meal) return fail("NOT_FOUND", 404);
+    items = meal.items.map((i) => ({
+      food_item_id: i.food_item_id,
+      food_name: i.food_name,
+      quantity: i.quantity,
+      unit: i.unit,
+      calories_kcal: i.calories_kcal,
+      protein_g: i.protein_g,
+      carbs_g: i.carbs_g,
+      fat_g: i.fat_g,
+    }));
+  }
+  if (!items?.length) return fail("INVALID_INPUT", 400);
+  const saved = await saveMealTemplate(db, viewer.userId, body.name, body.kind, items);
+  return json({ ok: true, saved }, 201);
+});

@@ -1,54 +1,74 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getDb } from "@/lib/cf";
-import { getUserId } from "@/lib/session";
+import { json, readJson, withViewer } from "@/lib/api";
 import { addWeightEntry, completeOnboarding, createGoal, setNutritionTarget, updateProfile } from "@/lib/db";
-import { calculateBaselinePlan, type Sex } from "@/lib/nutrition";
+import { calculateBaselinePlan } from "@/lib/nutrition";
+import { addMemory, setCommitment } from "@/lib/repo/coach";
+import { createPlanFromTemplate, listPlans } from "@/lib/repo/workouts";
+import { suggestTemplate } from "@/lib/training/templates";
+import { todayLocal } from "@/lib/time";
 
 export const runtime = "edge";
 
 const schema = z.object({
+  displayName: z.string().trim().max(40).nullable().optional(),
   goalType: z.enum(["weight_loss", "muscle_gain", "recomposition", "maintenance"]),
-  currentWeightKg: z.number().positive(),
-  targetWeightKg: z.number().positive().optional(),
-  heightCm: z.number().positive(),
-  age: z.number().int().positive(),
+  currentWeightKg: z.number().min(30).max(350),
+  targetWeightKg: z.number().min(30).max(350).optional().nullable(),
+  heightCm: z.number().min(120).max(230),
+  // Whole numbers only — decimals or text are rejected (kept from the 1.x fix).
+  age: z.number().int().min(14).max(100),
   sex: z.enum(["male", "female", "other"]).default("other"),
+  sexConsent: z.boolean().optional().default(false),
+  activityLevel: z.enum(["sedentary", "light", "moderate", "active", "very_active"]).default("light"),
+  trainingDaysPerWeek: z.number().int().min(0).max(7).nullable().optional(),
+  equipment: z.enum(["gym", "home", "bodyweight"]).nullable().optional(),
+  dietaryPrefs: z.string().max(300).nullable().optional(),
+  allergies: z.string().max(300).nullable().optional(),
   trackingDepth: z.enum(["minimal", "balanced", "detailed"]).default("balanced"),
+  timezone: z.string().max(60).optional(),
+  preview: z.boolean().optional(), // compute only, don't save
 });
 
-export async function POST(req: Request) {
-  const userId = await getUserId();
-  if (!userId) return NextResponse.json({ error: "UNAUTHENTICATED" }, { status: 401 });
+export const POST = withViewer(async ({ viewer, req }) => {
+  const d = await readJson(req, schema);
+  // Sex is only used in the formula if the user agreed; otherwise the neutral midpoint.
+  const sexForCalc = d.sexConsent ? d.sex : "other";
+  const plan = calculateBaselinePlan({
+    weightKg: d.currentWeightKg,
+    heightCm: d.heightCm,
+    age: d.age,
+    sex: sexForCalc,
+    goalType: d.goalType,
+    activityLevel: d.activityLevel,
+  });
+  if (d.preview) return json({ ok: true, plan });
 
-  const body = await req.json().catch(() => null);
-  const parsed = schema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Invalid input" }, { status: 400 });
-  }
-  const data = parsed.data;
   const db = getDb();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayLocal(viewer.tz);
+  if (d.displayName !== undefined)
+    await db.prepare(`UPDATE users SET display_name = ?, updated_at = datetime('now') WHERE id = ?`).bind(d.displayName || null, viewer.userId).run();
 
-  // 1. Profile — baseline facts (§11)
-  await updateProfile(db, userId, {
-    age: data.age,
-    height_cm: data.heightCm,
-    sex: data.sex,
-    tracking_depth: data.trackingDepth,
+  await updateProfile(db, viewer.userId, {
+    age: d.age,
+    height_cm: d.heightCm,
+    sex: d.sexConsent ? d.sex : null,
+    tracking_depth: d.trackingDepth,
+    ...(d.timezone ? { timezone: d.timezone } : {}),
+    ...({
+      activity_level: d.activityLevel,
+      training_days_per_week: d.trainingDaysPerWeek ?? null,
+      equipment: d.equipment ?? null,
+      dietary_prefs: d.dietaryPrefs?.trim() || null,
+      allergies: d.allergies?.trim() || null,
+      sex_consent: d.sexConsent ? 1 : 0,
+    } as Record<string, unknown>),
   });
 
-  // 2. Baseline weight entry, user-reported (§7 provenance)
-  await addWeightEntry(db, userId, data.currentWeightKg, today, {
-    source: "REPORTED",
-    confidence: "HIGH",
-    note: "Onboarding baseline",
-  });
-
-  // 3. Goal (§12 temporal goals)
-  await createGoal(db, userId, {
-    goal_type: data.goalType,
-    target_value: data.targetWeightKg ?? null,
+  await addWeightEntry(db, viewer.userId, d.currentWeightKg, today, { source: "REPORTED", confidence: "HIGH", note: "Onboarding baseline" });
+  await createGoal(db, viewer.userId, {
+    goal_type: d.goalType,
+    target_value: d.targetWeightKg ?? null,
     unit: "kg",
     target_waist_cm: null,
     start_date: today,
@@ -57,28 +77,22 @@ export async function POST(req: Request) {
     confidence: "HIGH",
     notes: null,
   });
-
-  // 4. Initial nutrition target — deterministic calc (§54), framed as an
-  // AI-inferred estimate the user can revise, not a medical prescription.
-  const plan = calculateBaselinePlan({
-    weightKg: data.currentWeightKg,
-    heightCm: data.heightCm,
-    age: data.age,
-    sex: data.sex as Sex,
-    goalType: data.goalType,
-  });
-
-  await setNutritionTarget(db, userId, {
+  await setNutritionTarget(db, viewer.userId, {
     calories_kcal: plan.calories,
     protein_g: plan.protein,
     carbs_g: plan.carbs,
     fat_g: plan.fat,
     source: "ESTIMATED",
     confidence: "MEDIUM",
-    approved: true, // baseline target from onboarding doesn't need a separate approval step
+    approved: true, // the user sees the explanation and can edit it right after
   });
 
-  await completeOnboarding(db, userId);
+  if (d.trainingDaysPerWeek) await setCommitment(db, viewer.userId, "workouts_per_week", d.trainingDaysPerWeek);
+  if (d.dietaryPrefs?.trim()) await addMemory(db, viewer.userId, "preference", d.dietaryPrefs.trim(), "onboarding");
+  if (d.allergies?.trim()) await addMemory(db, viewer.userId, "constraint", (viewer.locale === "he" ? "להימנע: " : "Avoid: ") + d.allergies.trim(), "onboarding");
+  if (d.trainingDaysPerWeek && (await listPlans(db, viewer.userId)).length === 0)
+    await createPlanFromTemplate(db, viewer.userId, suggestTemplate(d.trainingDaysPerWeek, d.equipment ?? null), viewer.locale);
 
-  return NextResponse.json({ ok: true, plan });
-}
+  await completeOnboarding(db, viewer.userId);
+  return json({ ok: true, plan });
+});

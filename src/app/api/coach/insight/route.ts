@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAi, getDb } from "@/lib/cf";
-import { auth } from "@/lib/auth";
+import { getViewer } from "@/lib/viewer";
+import { addDays, todayLocal } from "@/lib/time";
 import {
   computeRecentProteinAverage,
   computeWeightTrend,
@@ -61,11 +62,10 @@ function shapeInsightForClient(insight: AiInsight) {
  * writes the "why" sentence (spec §54).
  */
 export async function GET() {
-  const session = await auth();
-  const userId = session?.user?.id;
-  if (!userId) return NextResponse.json({ error: "UNAUTHENTICATED" }, { status: 401 });
-
-  const locale = (session?.user?.locale as Locale) ?? "he";
+  const viewer = await getViewer();
+  if (!viewer) return NextResponse.json({ error: "UNAUTHENTICATED" }, { status: 401 });
+  const userId = viewer.userId;
+  const locale: Locale = viewer.locale;
   const db = getDb();
   const ai = getAi();
 
@@ -75,7 +75,7 @@ export async function GET() {
     listWeightEntries(db, userId),
   ]);
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayLocal(viewer.tz);
   const meals = await getMealsForDate(db, userId, today);
   const totals = sumMealTotals(meals);
   const weightTrend = computeWeightTrend(weightEntries);
@@ -95,7 +95,7 @@ export async function GET() {
       Date.now() - new Date(latestRecommendation.created_at).getTime() < RECOMMENDATION_COOLDOWN_MS;
 
     if (!recentlyHandled) {
-      const { avgProtein, daysWithData } = await computeRecentProteinAverage(db, userId);
+      const { avgProtein, daysWithData } = await computeRecentProteinAverage(db, userId, 7, viewer.tz);
       if (avgProtein != null && daysWithData >= MIN_DAYS_WITH_DATA) {
         const ratio = avgProtein / target.protein_g;
         if (ratio <= ADHERENCE_THRESHOLD) {

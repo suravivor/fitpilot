@@ -1,0 +1,22 @@
+{
+  "name": "FitPilot — המאמן האישי שלך",
+  "short_name": "FitPilot",
+  "description": "מאמן כושר ותזונה אישי מבוסס AI",
+  "lang": "he",
+  "dir": "rtl",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#F4F7F5",
+  "theme_color": "#F4F7F5",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "צילום ארוחה", "url": "/log/photo" },
+    { "name": "התחלת אימון", "url": "/workout" },
+    { "name": "המאמן שלי", "url": "/coach" }
+  ]
+}

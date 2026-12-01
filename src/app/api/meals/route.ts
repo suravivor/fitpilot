@@ -1,72 +1,50 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getDb } from "@/lib/cf";
-import { getUserId } from "@/lib/session";
-import { getMealsForDate, logMeal, sumMealTotals } from "@/lib/db";
+import { fail, json, readJson, withViewer } from "@/lib/api";
+import { createMeal, defaultSlotFor, getDiary, totalsOf } from "@/lib/repo/meals";
+import { logItemSchema, resolveItems, UnresolvedItemError } from "@/lib/food/resolve";
+import { isValidDateStr, localMinutes, todayLocal } from "@/lib/time";
 
 export const runtime = "edge";
 
-const itemSchema = z.object({
-  foodName: z.string().min(1),
-  quantity: z.number().positive(),
-  unit: z.string().default("g"),
-  calories: z.number().min(0),
-  protein: z.number().min(0),
-  carbs: z.number().min(0),
-  fat: z.number().min(0),
-  isEstimated: z.boolean().default(true),
-});
-
 const schema = z.object({
-  loggedAt: z.string().optional(), // ISO datetime, defaults to now
+  clientRequestId: z.string().min(8).max(64).optional(),
+  date: z.string().optional(), // local 'YYYY-MM-DD' (defaults to today)
   mealSlot: z.enum(["breakfast", "lunch", "dinner", "snack"]).nullable().optional(),
-  items: z.array(itemSchema).min(1),
+  name: z.string().max(80).nullable().optional(),
+  source: z.enum(["MANUAL", "TEMPLATE", "BARCODE", "TEXT_AI"]).optional(),
+  items: z.array(logItemSchema).min(1).max(30),
 });
 
-export async function GET(req: Request) {
-  const userId = await getUserId();
-  if (!userId) return NextResponse.json({ error: "UNAUTHENTICATED" }, { status: 401 });
-
+export const GET = withViewer(async ({ viewer, req }) => {
   const url = new URL(req.url);
-  const date = url.searchParams.get("date") ?? new Date().toISOString().slice(0, 10);
+  const qd = url.searchParams.get("date");
+  const date = isValidDateStr(qd) ? qd : todayLocal(viewer.tz);
+  const meals = await getDiary(getDb(), viewer.userId, date);
+  return json({ date, meals, totals: totalsOf(meals) });
+});
 
+export const POST = withViewer(async ({ viewer, req }) => {
+  const body = await readJson(req, schema);
   const db = getDb();
-  const meals = await getMealsForDate(db, userId, date);
-  const totals = sumMealTotals(meals);
-
-  return NextResponse.json({ meals, totals, date });
-}
-
-export async function POST(req: Request) {
-  const userId = await getUserId();
-  if (!userId) return NextResponse.json({ error: "UNAUTHENTICATED" }, { status: 401 });
-
-  const body = await req.json().catch(() => null);
-  const parsed = schema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Invalid input" }, { status: 400 });
+  const today = todayLocal(viewer.tz);
+  const date = body.date && isValidDateStr(body.date) ? body.date : today;
+  let items;
+  try {
+    items = await resolveItems(db, viewer.userId, body.items);
+  } catch (e) {
+    if (e instanceof UnresolvedItemError) return fail("UNRESOLVED_ITEM", 422, { item: e.itemName });
+    throw e;
   }
-
-  const db = getDb();
-  const loggedAt = parsed.data.loggedAt ?? new Date().toISOString();
-
-  const meal = await logMeal(
-    db,
-    userId,
-    loggedAt,
-    parsed.data.mealSlot ?? null,
-    parsed.data.items.map((i) => ({
-      food_name: i.foodName,
-      quantity: i.quantity,
-      unit: i.unit,
-      calories_kcal: i.calories,
-      protein_g: i.protein,
-      carbs_g: i.carbs,
-      fat_g: i.fat,
-      is_estimated: i.isEstimated,
-      confidence: i.isEstimated ? "MEDIUM" : "HIGH",
-    }))
-  );
-
-  return NextResponse.json({ ok: true, meal });
-}
+  const { meal, duplicate } = await createMeal(db, viewer.userId, viewer.tz, {
+    localDate: date,
+    // Logging for a past day keeps the meal on that day; time = now.
+    slot: body.mealSlot ?? defaultSlotFor(localMinutes(new Date(), viewer.tz)),
+    source: body.source ?? "MANUAL",
+    name: body.name ?? null,
+    clientRequestId: body.clientRequestId ?? null,
+    items,
+  });
+  const dayMeals = await getDiary(db, viewer.userId, meal.local_date);
+  return json({ ok: true, duplicate, meal, totals: totalsOf(dayMeals) }, duplicate ? 200 : 201);
+});

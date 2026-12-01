@@ -1,9 +1,5 @@
 /** @type {import('next').NextConfig} */
-const nextConfig = {
-  experimental: {
-    serverComponentsExternalPackages: ["bcryptjs"],
-  },
-};
+const nextConfig = {};
 
 export default nextConfig;
 

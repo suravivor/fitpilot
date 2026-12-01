@@ -1,39 +1,22 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getDb } from "@/lib/cf";
-import { getUserId } from "@/lib/session";
+import { json, readJson, withViewer } from "@/lib/api";
 import { addBodyMeasurement, listBodyMeasurements } from "@/lib/db";
+import { isValidDateStr, todayLocal } from "@/lib/time";
 
 export const runtime = "edge";
 
 const schema = z.object({
-  type: z.enum(["waist", "chest", "arm", "thigh", "hip"]).or(z.string().min(1)),
+  type: z.enum(["waist", "chest", "arm", "thigh", "hip", "neck"]),
   valueCm: z.number().positive().max(300),
   measuredAt: z.string().optional(),
 });
 
-export async function GET() {
-  const userId = await getUserId();
-  if (!userId) return NextResponse.json({ error: "UNAUTHENTICATED" }, { status: 401 });
+export const GET = withViewer(async ({ viewer }) => json({ measurements: await listBodyMeasurements(getDb(), viewer.userId, 200) }));
 
-  const db = getDb();
-  const measurements = await listBodyMeasurements(db, userId);
-  return NextResponse.json({ measurements });
-}
-
-export async function POST(req: Request) {
-  const userId = await getUserId();
-  if (!userId) return NextResponse.json({ error: "UNAUTHENTICATED" }, { status: 401 });
-
-  const body = await req.json().catch(() => null);
-  const parsed = schema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Invalid input" }, { status: 400 });
-  }
-
-  const db = getDb();
-  const measuredAt = parsed.data.measuredAt ?? new Date().toISOString().slice(0, 10);
-  const entry = await addBodyMeasurement(db, userId, parsed.data.type, parsed.data.valueCm, measuredAt);
-
-  return NextResponse.json({ ok: true, entry });
-}
+export const POST = withViewer(async ({ viewer, req }) => {
+  const b = await readJson(req, schema);
+  const measuredAt = b.measuredAt && isValidDateStr(b.measuredAt) ? b.measuredAt : todayLocal(viewer.tz);
+  const entry = await addBodyMeasurement(getDb(), viewer.userId, b.type, b.valueCm, measuredAt);
+  return json({ ok: true, entry }, 201);
+});

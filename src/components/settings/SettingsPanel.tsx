@@ -1,0 +1,346 @@
+"use client";
+import { useEffect, useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
+import { signOut } from "next-auth/react";
+import { Bell, BellOff, Brain, LogOut, Palette, Target, Trash2, User, Utensils } from "lucide-react";
+import { L, type Lang } from "@/lib/i18n-inline";
+import type { UserSettings } from "@/lib/db";
+import type { MemoryItem } from "@/lib/repo/coach";
+import { Button } from "../ui/Button";
+import { Segmented } from "../ui/Segmented";
+import { Sheet } from "../ui/Sheet";
+import { Stepper } from "../ui/Stepper";
+import { toast } from "../ui/Toast";
+
+function Section({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
+  return (
+    <section className="mb-5 rounded-card bg-surface p-4 shadow-lift">
+      <h2 className="mb-3 flex items-center gap-2 font-bold">
+        <span className="text-coral-strong">{icon}</span>
+        {title}
+      </h2>
+      {children}
+    </section>
+  );
+}
+
+function Toggle({ label, desc, on, onChange }: { label: string; desc?: string; on: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label className="flex cursor-pointer items-center gap-3 py-2.5">
+      <span className="min-w-0 flex-1">
+        <span className="block font-medium">{label}</span>
+        {desc && <span className="block text-xs text-muted">{desc}</span>}
+      </span>
+      <button type="button" role="switch" aria-checked={on} onClick={() => onChange(!on)} className={`relative h-7 w-12 shrink-0 rounded-pill transition ${on ? "bg-sage" : "bg-line"}`}>
+        <span className={`absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition-all ${on ? "end-0.5" : "start-0.5"}`} />
+      </button>
+    </label>
+  );
+}
+
+function urlB64ToUint8Array(base64: string) {
+  const padding = "=".repeat((4 - (base64.length % 4)) % 4);
+  const raw = atob((base64 + padding).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+}
+
+export default function SettingsPanel({
+  lang,
+  name: initialName,
+  settings,
+  profile,
+  target,
+  memory: initialMemory,
+  notifications,
+  pushConfigured,
+}: {
+  lang: Lang;
+  name: string;
+  settings: UserSettings;
+  profile: { dietary_prefs: string | null; allergies: string | null; training_days_per_week: number | null; equipment: string | null; activity_level: string | null; timezone: string };
+  target: { calories: number; protein: number; carbs: number; fat: number } | null;
+  memory: MemoryItem[];
+  notifications: Array<{ id: string; title: string; status: string; created_at: string }>;
+  pushConfigured: boolean;
+}) {
+  const router = useRouter();
+  const [s, setS] = useState(settings);
+  const [name, setName] = useState(initialName);
+  const [prefs, setPrefs] = useState(profile.dietary_prefs ?? "");
+  const [allergies, setAllergies] = useState(profile.allergies ?? "");
+  const [memory, setMemory] = useState(initialMemory);
+  const [pushState, setPushState] = useState<"unsupported" | "denied" | "off" | "on" | "loading">("loading");
+  const [editTargets, setEditTargets] = useState(false);
+  const [t, setT] = useState(target ?? { calories: 2000, protein: 140, carbs: 200, fat: 65 });
+  const [del, setDel] = useState(false);
+  const [pw, setPw] = useState("");
+
+  useEffect(() => {
+    (async () => {
+      if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return setPushState("unsupported");
+      if (Notification.permission === "denied") return setPushState("denied");
+      const reg = await navigator.serviceWorker.getRegistration();
+      const sub = await reg?.pushManager.getSubscription();
+      setPushState(sub ? "on" : "off");
+    })().catch(() => setPushState("unsupported"));
+  }, []);
+
+  async function save(patch: Record<string, unknown>, quiet = false) {
+    const res = await fetch("/api/settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(patch) });
+    if (!res.ok) return toast(L(lang, "לא נשמר", "Not saved"), "error");
+    if (!quiet) toast(L(lang, "נשמר", "Saved"));
+    router.refresh();
+  }
+
+  async function enablePush() {
+    setPushState("loading");
+    try {
+      const keyRes = await fetch("/api/push/public-key");
+      const { publicKey } = (await keyRes.json()) as { publicKey: string | null };
+      if (!publicKey) {
+        toast(L(lang, "ההתראות עוד לא הוגדרו בשרת (מפתחות VAPID).", "Push isn't configured on the server yet (VAPID keys)."), "error");
+        return setPushState("off");
+      }
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") return setPushState(perm === "denied" ? "denied" : "off");
+      const reg = await navigator.serviceWorker.register("/sw.js");
+      await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8Array(publicKey) });
+      const res = await fetch("/api/push/subscribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sub.toJSON()) });
+      if (!res.ok) throw new Error();
+      setPushState("on");
+      setS({ ...s, notifications_enabled: 1 });
+      toast(L(lang, "ההתראות הופעלו במכשיר הזה", "Notifications enabled on this device"));
+    } catch {
+      toast(L(lang, "לא הצלחתי להפעיל התראות. ב-iPhone צריך קודם להוסיף את האפליקציה למסך הבית.", "Couldn't enable notifications. On iPhone, add the app to your Home Screen first."), "error");
+      setPushState("off");
+    }
+  }
+
+  async function disablePush() {
+    const reg = await navigator.serviceWorker.getRegistration();
+    const sub = await reg?.pushManager.getSubscription();
+    if (sub) {
+      await fetch("/api/push/subscribe", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint }) });
+      await sub.unsubscribe();
+    }
+    setPushState("off");
+    toast(L(lang, "ההתראות כובו במכשיר הזה", "Notifications off on this device"));
+  }
+
+  const set = (k: keyof UserSettings, v: unknown, apiKey: string) => {
+    setS({ ...s, [k]: v } as UserSettings);
+    save({ [apiKey]: v }, true);
+  };
+
+  return (
+    <div>
+      <Section icon={<User size={20} />} title={L(lang, "פרופיל", "Profile")}>
+        <div className="flex gap-2">
+          <input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} placeholder={L(lang, "שם", "Name")} className="h-12 min-w-0 flex-1 rounded-[14px] border border-line bg-paper px-3" />
+          <Button variant="secondary" onClick={() => save({ displayName: name })}>{L(lang, "שמירה", "Save")}</Button>
+        </div>
+        <div className="mt-4">
+          <div className="mb-1.5 text-sm font-medium">{L(lang, "אימונים בשבוע", "Workouts per week")}</div>
+          <div className="grid grid-cols-7 gap-1.5">
+            {[1, 2, 3, 4, 5, 6, 7].map((n) => (
+              <button key={n} onClick={() => save({ trainingDaysPerWeek: n })} aria-pressed={profile.training_days_per_week === n} className={`h-10 rounded-[10px] text-sm font-semibold ${profile.training_days_per_week === n ? "bg-ink text-paper" : "bg-surface-2"}`}>{n}</button>
+            ))}
+          </div>
+        </div>
+        <p className="mt-3 text-xs text-muted">{L(lang, `אזור זמן: ${profile.timezone}`, `Timezone: ${profile.timezone}`)}</p>
+      </Section>
+
+      <Section icon={<Target size={20} />} title={L(lang, "יעדים יומיים", "Daily targets")}>
+        {target ? (
+          <div className="grid grid-cols-4 gap-2 text-center">
+            {[
+              [target.calories, L(lang, "קלוריות", "kcal"), "text-coral-strong"],
+              [target.protein, L(lang, "חלבון", "protein"), "text-protein"],
+              [target.carbs, L(lang, "פחמימות", "carbs"), "text-carbs"],
+              [target.fat, L(lang, "שומן", "fat"), "text-fat"],
+            ].map(([v, l, c]) => (
+              <div key={l as string} className="rounded-[12px] bg-surface-2 py-2">
+                <div className={`num ltr text-[26px] ${c}`}>{v}</div>
+                <div className="text-[11px] text-muted">{l}</div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-sm text-muted">{L(lang, "אין יעד פעיל.", "No active target.")}</p>
+        )}
+        <Button variant="secondary" size="sm" className="mt-3" onClick={() => setEditTargets(true)}>{L(lang, "עריכת יעדים", "Edit targets")}</Button>
+        <p className="mt-2 text-xs text-muted">{L(lang, "המאמן מציע עדכונים בבדיקה השבועית — אבל רק אתה מחליט.", "Your coach suggests updates in the weekly check-in — but you decide.")}</p>
+      </Section>
+
+      <Section icon={<Bell size={20} />} title={L(lang, "התראות והמאמן", "Notifications & coach")}>
+        {!pushConfigured && <p className="mb-2 rounded-[12px] bg-carbs-soft p-3 text-xs">{L(lang, "התראות Push עדיין לא הוגדרו בשרת. ההודעות של המאמן יופיעו בינתיים בתוך האפליקציה.", "Push isn't configured on the server yet. Coach messages still appear inside the app.")}</p>}
+        <div className="flex items-center gap-3 rounded-[14px] bg-surface-2 p-3">
+          {pushState === "on" ? <Bell size={20} className="text-sage" /> : <BellOff size={20} className="text-muted" />}
+          <div className="min-w-0 flex-1 text-sm">
+            {pushState === "on" ? L(lang, "התראות פעילות במכשיר הזה", "On for this device") : pushState === "denied" ? L(lang, "ההתראות חסומות בהגדרות הדפדפן", "Blocked in browser settings") : pushState === "unsupported" ? L(lang, "הדפדפן לא תומך בהתראות. ב-iPhone: שיתוף ← הוספה למסך הבית, ואז לפתוח משם.", "This browser can't do push. On iPhone: Share → Add to Home Screen, then open from there.") : L(lang, "התראות כבויות במכשיר הזה", "Off for this device")}
+          </div>
+          {pushState === "off" && <Button size="sm" onClick={enablePush} disabled={!pushConfigured}>{L(lang, "הפעלה", "Enable")}</Button>}
+          {pushState === "on" && <Button size="sm" variant="secondary" onClick={disablePush}>{L(lang, "כיבוי", "Disable")}</Button>}
+        </div>
+        {pushState === "on" && (
+          <button
+            onClick={async () => {
+              const r = await fetch("/api/push/test", { method: "POST" });
+              toast(r.ok ? L(lang, "נשלחה התראת בדיקה", "Test sent") : L(lang, "השליחה נכשלה", "Send failed"), r.ok ? "ok" : "error");
+            }}
+            className="mt-2 text-sm font-medium text-coral-strong"
+          >
+            {L(lang, "שליחת התראת בדיקה", "Send a test notification")}
+          </button>
+        )}
+        <div className="mt-2 divide-y divide-line">
+          <Toggle label={L(lang, "מאמן יוזם", "Proactive coach")} desc={L(lang, "פתיחת יום, סיכום ערב ותזכורות חכמות", "Morning brief, evening summary, smart nudges")} on={s.proactive_coaching_enabled === 1} onChange={(v) => set("proactive_coaching_enabled", v ? 1 : 0, "proactiveCoachingEnabled")} />
+          <Toggle label={L(lang, "תזכורות תזונה", "Nutrition reminders")} on={s.nutrition_reminders === 1} onChange={(v) => set("nutrition_reminders", v ? 1 : 0, "nutritionReminders")} />
+          <Toggle label={L(lang, "תזכורות אימון", "Workout reminders")} on={s.workout_reminders === 1} onChange={(v) => set("workout_reminders", v ? 1 : 0, "workoutReminders")} />
+          <Toggle label={L(lang, "בדיקה שבועית ושקילה", "Weekly check-in & weigh-in")} on={s.checkin_reminders === 1} onChange={(v) => set("checkin_reminders", v ? 1 : 0, "checkinReminders")} />
+        </div>
+        <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
+          {([
+            ["morning_time", "morningTime", L(lang, "פתיחת יום", "Morning brief"), "08:00"],
+            ["evening_time", "eveningTime", L(lang, "סיכום ערב", "Evening summary"), "21:00"],
+            ["quiet_hours_start", "quietHoursStart", L(lang, "שקט מ-", "Quiet from"), "22:00"],
+            ["quiet_hours_end", "quietHoursEnd", L(lang, "שקט עד", "Quiet until"), "07:00"],
+          ] as const).map(([k, api, label, def]) => (
+            <label key={k} className="block">
+              <span className="mb-1 block text-xs text-muted">{label}</span>
+              <input type="time" value={(s[k] as string | null | undefined) ?? def} onChange={(e) => set(k, e.target.value, api)} className="h-11 w-full rounded-[12px] border border-line bg-paper px-3 ltr" />
+            </label>
+          ))}
+        </div>
+        <div className="mt-4">
+          <div className="mb-1.5 text-sm font-medium">{L(lang, "מקסימום התראות ביום", "Max notifications per day")}</div>
+          <Segmented size="sm" value={String(s.max_daily_notifications ?? 3)} onChange={(v) => set("max_daily_notifications", Number(v), "maxDailyNotifications")} options={["1", "2", "3", "4", "5"].map((v) => ({ value: v, label: v }))} />
+        </div>
+        {notifications.length > 0 && (
+          <details className="mt-4 text-sm">
+            <summary className="cursor-pointer font-medium text-muted">{L(lang, "היסטוריית התראות", "Notification history")}</summary>
+            <ul className="mt-2 space-y-1.5">
+              {notifications.map((n) => (
+                <li key={n.id} className="flex justify-between gap-2 text-xs">
+                  <span className="truncate">{n.title}</span>
+                  <span className={`shrink-0 ${n.status === "SENT" ? "text-sage" : "text-muted"}`}>{n.status === "SENT" ? L(lang, "נשלחה", "sent") : n.status === "FAILED" ? L(lang, "נכשלה", "failed") : n.status === "NO_SUBSCRIPTION" ? L(lang, "אין מכשיר", "no device") : n.status}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </Section>
+
+      <Section icon={<Brain size={20} />} title={L(lang, "מה המאמן זוכר", "What your coach remembers")}>
+        {memory.length === 0 ? (
+          <p className="text-sm text-muted">{L(lang, "עוד אין פריטים. בשיחה אפשר לכתוב ״תזכור ש…״.", "Nothing yet. In chat, write \"remember that…\".")}</p>
+        ) : (
+          <ul className="divide-y divide-line">
+            {memory.map((m) => (
+              <li key={m.id} className="flex items-start gap-2 py-2.5 text-sm">
+                <span className="min-w-0 flex-1">{m.content}</span>
+                <button
+                  aria-label={L(lang, "שכח", "Forget")}
+                  onClick={async () => {
+                    const r = await fetch(`/api/coach/memory/${m.id}`, { method: "DELETE" });
+                    if (r.ok) setMemory((x) => x.filter((y) => y.id !== m.id));
+                  }}
+                  className="text-muted"
+                >
+                  <Trash2 size={16} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+
+      <Section icon={<Utensils size={20} />} title={L(lang, "העדפות תזונה", "Food preferences")}>
+        <label className="block">
+          <span className="mb-1 block text-xs text-muted">{L(lang, "העדפות", "Preferences")}</span>
+          <input value={prefs} onChange={(e) => setPrefs(e.target.value)} onBlur={() => prefs !== (profile.dietary_prefs ?? "") && save({ dietaryPrefs: prefs })} className="h-12 w-full rounded-[14px] border border-line bg-paper px-3" />
+        </label>
+        <label className="mt-3 block">
+          <span className="mb-1 block text-xs text-muted">{L(lang, "אלרגיות / להימנע", "Allergies / avoid")}</span>
+          <input value={allergies} onChange={(e) => setAllergies(e.target.value)} onBlur={() => allergies !== (profile.allergies ?? "") && save({ allergies })} className="h-12 w-full rounded-[14px] border border-line bg-paper px-3" />
+        </label>
+        <div className="mt-4">
+          <div className="mb-1.5 text-sm font-medium">{L(lang, "יעד מים יומי", "Daily water goal")}</div>
+          <Stepper value={s.water_goal_ml ?? 2500} step={250} min={500} max={6000} unit="ml" onChange={(v) => set("water_goal_ml", v, "waterGoalMl")} />
+        </div>
+      </Section>
+
+      <Section icon={<Palette size={20} />} title={L(lang, "תצוגה ושפה", "Display & language")}>
+        <div className="mb-3">
+          <div className="mb-1.5 text-sm font-medium">{L(lang, "ערכת צבעים", "Theme")}</div>
+          <Segmented value={(s.theme as "system") ?? "system"} onChange={(v) => set("theme", v, "theme")} options={[{ value: "system", label: L(lang, "אוטומטי", "Auto") }, { value: "light", label: L(lang, "בהיר", "Light") }, { value: "dark", label: L(lang, "כהה", "Dark") }]} />
+        </div>
+        <div>
+          <div className="mb-1.5 text-sm font-medium">{L(lang, "שפה", "Language")}</div>
+          <Segmented value={lang} onChange={(v) => save({ locale: v })} options={[{ value: "he", label: "עברית" }, { value: "en", label: "English" }]} />
+        </div>
+      </Section>
+
+      <div className="grid gap-2">
+        <Button variant="secondary" onClick={() => signOut({ callbackUrl: "/login" })}>
+          <LogOut size={18} /> {L(lang, "התנתקות", "Log out")}
+        </Button>
+        <Button variant="ghost" className="text-bad" onClick={() => setDel(true)}>
+          <Trash2 size={18} /> {L(lang, "מחיקת החשבון וכל הנתונים", "Delete account and all data")}
+        </Button>
+      </div>
+
+      <Sheet open={editTargets} onClose={() => setEditTargets(false)} title={L(lang, "עריכת יעדים", "Edit targets")} closeLabel={L(lang, "סגירה", "Close")}>
+        <div className="space-y-3">
+          {([
+            ["calories", L(lang, "קלוריות", "Calories"), 50],
+            ["protein", L(lang, "חלבון (ג׳)", "Protein (g)"), 5],
+            ["carbs", L(lang, "פחמימות (ג׳)", "Carbs (g)"), 5],
+            ["fat", L(lang, "שומן (ג׳)", "Fat (g)"), 5],
+          ] as const).map(([k, label, step]) => (
+            <div key={k}>
+              <div className="mb-1 text-sm">{label}</div>
+              <Stepper value={t[k]} step={step} min={0} max={6000} onChange={(v) => setT({ ...t, [k]: v })} />
+            </div>
+          ))}
+          <p className="text-xs text-muted ltr">{L(lang, "סכום מהמאקרו:", "From macros:")} {t.protein * 4 + t.carbs * 4 + t.fat * 9} kcal</p>
+        </div>
+        <Button
+          size="lg"
+          className="mt-4 w-full"
+          onClick={async () => {
+            const r = await fetch("/api/targets", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(t) });
+            if (r.status === 422) return toast(L(lang, "הקלוריות לא תואמות לסכום המאקרו", "Calories don't match the macros"), "error");
+            if (!r.ok) return toast(L(lang, "לא נשמר", "Not saved"), "error");
+            toast(L(lang, "היעדים עודכנו", "Targets updated"));
+            setEditTargets(false);
+            router.refresh();
+          }}
+        >
+          {L(lang, "שמירה", "Save")}
+        </Button>
+      </Sheet>
+
+      <Sheet open={del} onClose={() => setDel(false)} title={L(lang, "מחיקת חשבון", "Delete account")} closeLabel={L(lang, "סגירה", "Close")}>
+        <p className="text-sm leading-relaxed">{L(lang, "כל הנתונים יימחקו לצמיתות: ארוחות, תמונות, אימונים, שקילות והשיחות עם המאמן. אי אפשר לשחזר.", "Everything is permanently deleted: meals, photos, workouts, weigh-ins and coach chats. This can't be undone.")}</p>
+        <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder={L(lang, "הסיסמה שלך לאישור", "Your password to confirm")} className="mt-4 h-12 w-full rounded-[14px] border border-line bg-paper px-3" />
+        <Button
+          variant="danger"
+          size="lg"
+          className="mt-4 w-full"
+          disabled={!pw}
+          onClick={async () => {
+            const r = await fetch("/api/account", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: pw, confirm: "DELETE" }) });
+            if (r.status === 403) return toast(L(lang, "סיסמה שגויה", "Wrong password"), "error");
+            if (r.status === 429) return toast(L(lang, "יותר מדי ניסיונות. נסה שוב בעוד 15 דקות.", "Too many attempts. Try again in 15 minutes."), "error");
+            if (!r.ok) return toast(L(lang, "המחיקה נכשלה", "Delete failed"), "error");
+            await signOut({ callbackUrl: "/signup" });
+          }}
+        >
+          {L(lang, "מחיקה לצמיתות", "Delete permanently")}
+        </Button>
+      </Sheet>
+    </div>
+  );
+}

@@ -1,124 +1,105 @@
-import { redirect } from "next/navigation";
-import { auth } from "@/lib/auth";
+import { requirePageViewer } from "@/lib/viewer";
 import { getDb } from "@/lib/cf";
-import { computeWeightTrend, getProfile, listBodyMeasurements, listWeightEntries } from "@/lib/db";
-import { getDictionary, type Locale } from "@/i18n";
-import Nav from "@/components/Nav";
-import { Card } from "@/components/Card";
-import WeightLogger from "@/components/WeightLogger";
-import MeasurementLogger from "@/components/MeasurementLogger";
-import WeeklyCheckIn from "@/components/WeeklyCheckIn";
-import WeeklyReviewCard from "@/components/WeeklyReviewCard";
-import WeeklyToolsSection from "@/components/WeeklyToolsSection";
+import { getActiveGoal, getActiveNutritionTarget, listBodyMeasurements, listWeightEntries } from "@/lib/db";
+import { getDailyTotals } from "@/lib/repo/meals";
+import { trainedExercises, workoutDates } from "@/lib/repo/workouts";
+import { listCommitments, unreadCount } from "@/lib/repo/coach";
+import { dailyWeights, trendSeries, weeklyRate } from "@/lib/coach/weight";
+import { buildReport } from "@/lib/coach/report";
+import { addDays, todayLocal, weekStart } from "@/lib/time";
+import { L } from "@/lib/i18n-inline";
+import AppShell, { PageHeader } from "@/components/AppShell";
+import { Bars } from "@/components/ui/Charts";
+import { Pilot } from "@/components/ui/Pilot";
+import WeightSection from "@/components/progress/WeightSection";
+import MeasurementsSection from "@/components/progress/MeasurementsSection";
+import StrengthSection from "@/components/progress/StrengthSection";
+import ReportTabs from "@/components/progress/ReportTabs";
 
 export const runtime = "edge";
 
-export default async function ProgressPage() {
-  const session = await auth();
-  if (!session?.user?.id) redirect("/login");
-  const userId = session.user.id;
-  const locale = (session.user.locale as Locale) ?? "he";
-  const t = getDictionary(locale);
+export default async function ProgressPage({ searchParams }: { searchParams: { log?: string } }) {
+  const viewer = await requirePageViewer();
+  const lang = viewer.locale;
   const db = getDb();
+  const today = todayLocal(viewer.tz);
+  const [entries, measurements, daily, target, goal, wDates, exercises, commitments, unread] = await Promise.all([
+    listWeightEntries(db, viewer.userId, 180),
+    listBodyMeasurements(db, viewer.userId, 200),
+    getDailyTotals(db, viewer.userId, addDays(today, -59), today),
+    getActiveNutritionTarget(db, viewer.userId),
+    getActiveGoal(db, viewer.userId),
+    workoutDates(db, viewer.userId, addDays(today, -62), today),
+    trainedExercises(db, viewer.userId),
+    listCommitments(db, viewer.userId),
+    unreadCount(db, viewer.userId),
+  ]);
+  const weights = dailyWeights(entries);
+  const series = trendSeries(weights);
+  const rate = weeklyRate(weights, today);
+  const planned = commitments.find((c) => c.kind === "workouts_per_week")?.target_value ?? viewer.profile.training_days_per_week ?? null;
+  const week = buildReport("week", today, daily, target, weights, wDates, planned, goal?.goal_type ?? null, lang);
+  const month = buildReport("month", today, daily, target, weights, wDates, planned, goal?.goal_type ?? null, lang);
 
-  const profile = await getProfile(db, userId);
-  if (!profile?.onboarding_completed_at) redirect("/onboarding");
-
-  const entries = await listWeightEntries(db, userId, 30);
-  const trend = computeWeightTrend(entries);
-  const trackingDepth = profile.tracking_depth;
-  const measurements = trackingDepth === "detailed" ? await listBodyMeasurements(db, userId, 30) : [];
-
-  function measurementTypeLabel(type: string): string {
-    switch (type) {
-      case "waist":
-        return t.waist;
-      case "chest":
-        return t.chest;
-      case "arm":
-        return t.arm;
-      case "thigh":
-        return t.thigh;
-      case "hip":
-        return t.hip;
-      default:
-        return type;
-    }
-  }
+  const last14 = Array.from({ length: 14 }, (_, i) => {
+    const date = addDays(today, i - 13);
+    const d = daily.find((x) => x.date === date);
+    return { x: date, calories: d?.calories ?? null, protein: d?.protein ?? null };
+  });
+  const weeks = Array.from({ length: 8 }, (_, i) => {
+    const ws = addDays(weekStart(today), (i - 7) * 7);
+    const we = addDays(ws, 6);
+    return { x: ws, y: wDates.filter((d) => d >= ws && d <= we).length };
+  });
+  const dm = (s: string) => s.slice(8) + "/" + s.slice(5, 7);
 
   return (
-    <main className="min-h-screen pb-24 px-4 pt-6 max-w-md mx-auto">
-      <h1 className="text-lg font-bold mb-4">{t.navProgress}</h1>
+    <AppShell lang={lang} active="progress" unread={unread}>
+      <PageHeader title={L(lang, "התקדמות", "Progress")} />
 
-      <Card className="mb-4">
-        <h2 className="text-sm font-medium text-muted mb-2">{t.weightTrend}</h2>
-        {trend.latest != null ? (
-          <div className="flex items-end justify-between">
-            <div>
-              <div className="text-2xl font-bold">{trend.latest} ק״ג</div>
-              <div className="text-sm text-muted">
-                {t.sevenDayAvg}: {trend.sevenDayAvg ?? "—"}
-              </div>
-            </div>
-            {trend.weeklyChangeKg != null && (
-              <div
-                className={`text-sm font-medium ${
-                  trend.weeklyChangeKg < 0 ? "text-good" : trend.weeklyChangeKg > 0 ? "text-warn" : "text-muted"
-                }`}
-              >
-                <span dir="ltr" style={{ unicodeBidi: "isolate" }}>
-                  {trend.weeklyChangeKg > 0 ? "+" : ""}
-                  {trend.weeklyChangeKg} ק״ג
-                </span>
-              </div>
-            )}
-          </div>
-        ) : (
-          <p className="text-muted text-sm">—</p>
-        )}
-      </Card>
+      <WeightSection
+        lang={lang}
+        series={series.map((p) => ({ date: p.date, kg: Math.round(p.kg * 10) / 10, trend: p.trend }))}
+        rate={rate?.kgPerWeek ?? null}
+        goalWeight={goal?.target_value ?? null}
+        openLog={searchParams.log === "weight"}
+        today={today}
+      />
 
-      <div className="space-y-4">
-        <WeightLogger t={t} />
-        <MeasurementLogger t={t} />
-        <WeeklyToolsSection t={t} trackingDepth={trackingDepth}>
-          <WeeklyReviewCard t={t} />
-          <WeeklyCheckIn t={t} />
-        </WeeklyToolsSection>
-      </div>
-
-      {entries.length > 0 && (
-        <div className="space-y-2 mt-4">
-          {entries.map((e) => (
-            <Card key={e.id} className="py-2.5 px-4">
-              <div className="flex justify-between text-sm">
-                <span>{e.measured_at}</span>
-                <span className="font-medium">{e.value_kg} ק״ג</span>
-              </div>
-            </Card>
-          ))}
+      <section className="mt-7" aria-label={L(lang, "דוח המאמן", "Coach report")}>
+        <div className="mb-2.5 flex items-center gap-2 px-1">
+          <Pilot size={28} mood="focus" />
+          <h2 className="text-[17px] font-bold">{L(lang, "מה המאמן רואה", "What your coach sees")}</h2>
         </div>
-      )}
+        <ReportTabs lang={lang} week={week} month={month} />
+      </section>
 
-      {trackingDepth === "detailed" && measurements.length > 0 && (
-        <div className="mt-4">
-          <h2 className="text-sm font-medium text-muted mb-2">{t.measurementHistory}</h2>
-          <div className="space-y-2">
-            {measurements.map((m) => (
-              <Card key={m.id} className="py-2.5 px-4">
-                <div className="flex justify-between text-sm">
-                  <span>
-                    {measurementTypeLabel(m.measurement_type)} — {m.measured_at}
-                  </span>
-                  <span className="font-medium">{m.value_cm} ס״מ</span>
-                </div>
-              </Card>
-            ))}
-          </div>
+      <section className="mt-7" aria-label={L(lang, "תזונה", "Nutrition")}>
+        <h2 className="mb-2.5 px-1 text-[17px] font-bold">{L(lang, "קלוריות — 14 ימים", "Calories — 14 days")}</h2>
+        <div className="rounded-card bg-surface p-4 shadow-lift">
+          <Bars data={last14.map((d) => ({ x: d.x, y: d.calories }))} target={target?.calories_kcal ?? null} fmtX={(s) => s.slice(8)} />
+          <p className="mt-2 text-xs text-muted">{L(lang, "הקו המקווקו הוא היעד היומי. ימים בלי תיעוד מוצגים ריקים.", "The dashed line is your daily target. Days without logging are empty.")}</p>
         </div>
-      )}
+        <h2 className="mb-2.5 mt-5 px-1 text-[17px] font-bold">{L(lang, "חלבון — 14 ימים", "Protein — 14 days")}</h2>
+        <div className="rounded-card bg-surface p-4 shadow-lift">
+          <Bars data={last14.map((d) => ({ x: d.x, y: d.protein }))} target={target?.protein_g ?? null} color="rgb(var(--protein))" overColor="rgb(var(--protein))" fmtX={(s) => s.slice(8)} />
+        </div>
+      </section>
 
-      <Nav t={t} active="progress" />
-    </main>
+      <section className="mt-7" aria-label={L(lang, "תדירות אימונים", "Training frequency")}>
+        <h2 className="mb-2.5 px-1 text-[17px] font-bold">{L(lang, "אימונים בשבוע", "Workouts per week")}</h2>
+        <div className="rounded-card bg-surface p-4 shadow-lift">
+          <Bars data={weeks} target={planned} color="rgb(var(--sage))" overColor="rgb(var(--sage))" fmtX={dm} height={110} />
+        </div>
+      </section>
+
+      <StrengthSection lang={lang} exercises={exercises.map((e) => e.name)} />
+
+      <MeasurementsSection lang={lang} measurements={measurements.map((m) => ({ type: m.measurement_type, value: m.value_cm, date: m.measured_at }))} />
+
+      <p className="mt-8 px-1 text-xs leading-relaxed text-muted">
+        {L(lang, "אחוז שומן אינו מוצג: בלי שיטת מדידה אמינה (DEXA וכדומה) הערכה כזו לא מדויקת מספיק. היקף מותניים ומגמת משקל הם מדדים טובים יותר למעקב ביתי.", "Body-fat % isn't shown: without a reliable method (e.g. DEXA) such estimates aren't accurate enough. Waist and weight trend are better home metrics.")}
+      </p>
+    </AppShell>
   );
 }

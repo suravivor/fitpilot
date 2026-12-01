@@ -14,3 +14,36 @@ export function getDb(): D1Database {
 export function getAi(): Ai {
   return getEnv().AI;
 }
+
+/**
+ * R2 bucket for meal photos. Optional: when the binding isn't configured
+ * yet, photo analysis still works — the image just isn't kept.
+ */
+export function getPhotos(): R2Bucket | null {
+  try {
+    return getEnv().PHOTOS ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function getVar(name: keyof CloudflareEnv): string | undefined {
+  try {
+    const v = getEnv()[name];
+    return typeof v === "string" && v.length > 0 ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Lets work continue after the response is sent (e.g. sending a push
+ * notification) without making the user wait. Falls back to awaiting.
+ */
+export async function runInBackground(p: Promise<unknown>): Promise<void> {
+  try {
+    getRequestContext().ctx.waitUntil(p);
+  } catch {
+    await p.catch(() => {});
+  }
+}

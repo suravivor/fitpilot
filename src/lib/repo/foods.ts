@@ -1,0 +1,220 @@
+// Food database access: reference foods, the user's own foods, barcode
+// products (Open Food Facts) and the per-user correction memory.
+import { newId } from "../ids";
+import { isPlausiblePer100, type FoodRef } from "../food/calc";
+import { normalize, rankFoods } from "../food/match";
+
+const FOOD_COLS = `id, user_id, name, name_en, aliases, category, calories_per_100, protein_per_100, carbs_per_100,
+  fat_per_100, fiber_per_100, serving_g, serving_label, source, verified, barcode`;
+
+/** Global + this user's foods. Small table (hundreds of rows) — ranked in memory. */
+export async function loadCandidateFoods(db: D1Database, userId: string): Promise<FoodRef[]> {
+  const { results } = await db
+    .prepare(`SELECT ${FOOD_COLS} FROM food_items WHERE user_id IS NULL OR user_id = ? LIMIT 5000`)
+    .bind(userId)
+    .all<FoodRef>();
+  return results ?? [];
+}
+
+export async function searchFoods(db: D1Database, userId: string, query: string, limit = 15) {
+  const foods = await loadCandidateFoods(db, userId);
+  return rankFoods(query, foods, limit).map((s) => ({ ...s.food, score: Math.round(s.score * 100) / 100 }));
+}
+
+export async function getFood(db: D1Database, userId: string, id: string): Promise<FoodRef | null> {
+  const row = await db
+    .prepare(`SELECT ${FOOD_COLS} FROM food_items WHERE id = ? AND (user_id IS NULL OR user_id = ?)`)
+    .bind(id, userId)
+    .first<FoodRef>();
+  return row ?? null;
+}
+
+export async function getFoodsByIds(db: D1Database, userId: string, ids: string[]): Promise<Map<string, FoodRef>> {
+  const unique = [...new Set(ids)].slice(0, 50);
+  const map = new Map<string, FoodRef>();
+  if (unique.length === 0) return map;
+  const { results } = await db
+    .prepare(
+      `SELECT ${FOOD_COLS} FROM food_items WHERE (user_id IS NULL OR user_id = ?) AND id IN (${unique.map(() => "?").join(",")})`
+    )
+    .bind(userId, ...unique)
+    .all<FoodRef>();
+  for (const f of results ?? []) map.set(f.id, f);
+  return map;
+}
+
+export async function createUserFood(
+  db: D1Database,
+  userId: string,
+  f: {
+    name: string;
+    calories_per_100: number;
+    protein_per_100: number;
+    carbs_per_100: number;
+    fat_per_100: number;
+    serving_g?: number | null;
+    serving_label?: string | null;
+    barcode?: string | null;
+  }
+): Promise<FoodRef | { error: "IMPLAUSIBLE_VALUES" }> {
+  if (!isPlausiblePer100(f)) return { error: "IMPLAUSIBLE_VALUES" };
+  const id = newId("food");
+  await db
+    .prepare(
+      `INSERT INTO food_items (id, user_id, name, default_unit, calories_per_100, protein_per_100, carbs_per_100, fat_per_100,
+         serving_g, serving_label, barcode, source, verified)
+       VALUES (?, ?, ?, 'g', ?, ?, ?, ?, ?, ?, ?, 'USER', 0)`
+    )
+    .bind(
+      id,
+      userId,
+      f.name.trim().slice(0, 120),
+      f.calories_per_100,
+      f.protein_per_100,
+      f.carbs_per_100,
+      f.fat_per_100,
+      f.serving_g ?? null,
+      f.serving_label ?? null,
+      f.barcode ?? null
+    )
+    .run();
+  return (await getFood(db, userId, id))!;
+}
+
+// ── Barcode → Open Food Facts ────────────────────────────────────────────
+
+interface OffProduct {
+  product_name?: string;
+  product_name_he?: string;
+  brands?: string;
+  serving_quantity?: number | string;
+  serving_size?: string;
+  nutriments?: Record<string, number | string | undefined>;
+}
+
+function num(v: unknown): number | null {
+  const n = typeof v === "string" ? Number(v) : typeof v === "number" ? v : NaN;
+  return Number.isFinite(n) ? n : null;
+}
+
+export async function lookupBarcode(db: D1Database, userId: string, code: string): Promise<FoodRef | null> {
+  const clean = code.replace(/\D/g, "");
+  if (clean.length < 8 || clean.length > 14) return null;
+
+  // 1. Already known (the user's own product, or cached from Open Food Facts).
+  const local = await db
+    .prepare(`SELECT ${FOOD_COLS} FROM food_items WHERE barcode = ? AND (user_id = ? OR user_id IS NULL) ORDER BY user_id IS NULL LIMIT 1`)
+    .bind(clean, userId)
+    .first<FoodRef>();
+  if (local) return local;
+
+  // 2. Open Food Facts (free, open data — ODbL). Short timeout: the user is waiting.
+  let product: OffProduct | null = null;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 6000);
+    const res = await fetch(
+      `https://world.openfoodfacts.org/api/v2/product/${clean}.json?fields=product_name,product_name_he,brands,nutriments,serving_quantity,serving_size`,
+      { headers: { "user-agent": "FitPilot/2.0 (fitpilot.pages.dev)" }, signal: ctrl.signal }
+    );
+    clearTimeout(timer);
+    if (res.ok) {
+      const data = (await res.json()) as { status?: number; product?: OffProduct };
+      if (data.status === 1 && data.product) product = data.product;
+    }
+  } catch {
+    return null;
+  }
+  if (!product?.nutriments) return null;
+
+  const n = product.nutriments;
+  const kcal = num(n["energy-kcal_100g"]) ?? (num(n["energy_100g"]) != null ? Math.round(num(n["energy_100g"])! / 4.184) : null);
+  const p = num(n["proteins_100g"]);
+  const c = num(n["carbohydrates_100g"]);
+  const fat = num(n["fat_100g"]);
+  if (kcal == null || p == null || c == null || fat == null) return null;
+  const row = { calories_per_100: kcal, protein_per_100: p, carbs_per_100: c, fat_per_100: fat };
+  if (!isPlausiblePer100(row)) return null;
+
+  const name = (product.product_name_he || product.product_name || "").trim();
+  if (!name) return null;
+  const brand = product.brands?.split(",")[0]?.trim();
+  const id = newId("off");
+  const servingG = num(product.serving_quantity);
+  await db
+    .prepare(
+      `INSERT INTO food_items (id, user_id, name, name_en, default_unit, calories_per_100, protein_per_100, carbs_per_100, fat_per_100,
+         fiber_per_100, serving_g, serving_label, barcode, source, verified, category)
+       VALUES (?, NULL, ?, ?, 'g', ?, ?, ?, ?, ?, ?, ?, ?, 'OFF', 0, 'packaged')`
+    )
+    .bind(
+      id,
+      brand ? `${name} (${brand})`.slice(0, 120) : name.slice(0, 120),
+      product.product_name ?? null,
+      kcal,
+      p,
+      c,
+      fat,
+      num(n["fiber_100g"]),
+      servingG && servingG > 0 && servingG < 2000 ? servingG : null,
+      product.serving_size?.slice(0, 40) ?? null,
+      clean
+    )
+    .run();
+  return getFood(db, userId, id);
+}
+
+// ── Correction memory ────────────────────────────────────────────────────
+
+export interface Correction {
+  detected_key: string;
+  food_item_id: string | null;
+  food_name: string;
+  typical_grams: number | null;
+  times: number;
+}
+
+export async function getCorrections(db: D1Database, userId: string, detectedNames: string[]): Promise<Map<string, Correction>> {
+  const keys = [...new Set(detectedNames.map(normalize).filter(Boolean))].slice(0, 40);
+  const map = new Map<string, Correction>();
+  if (!keys.length) return map;
+  const { results } = await db
+    .prepare(
+      `SELECT detected_key, food_item_id, food_name, typical_grams, times FROM food_corrections
+        WHERE user_id = ? AND detected_key IN (${keys.map(() => "?").join(",")})`
+    )
+    .bind(userId, ...keys)
+    .all<Correction>();
+  for (const c of results ?? []) map.set(c.detected_key, c);
+  return map;
+}
+
+/**
+ * Remember what the user confirmed for a detected label: which food and a
+ * running average of the grams. Only the user's own mapping is stored —
+ * reference nutrition values are never modified.
+ */
+export async function recordCorrection(
+  db: D1Database,
+  userId: string,
+  detectedName: string,
+  foodItemId: string | null,
+  foodName: string,
+  grams: number
+) {
+  const key = normalize(detectedName);
+  if (!key || !(grams > 0)) return;
+  await db
+    .prepare(
+      `INSERT INTO food_corrections (id, user_id, detected_key, food_item_id, food_name, typical_grams, times)
+       VALUES (?, ?, ?, ?, ?, ?, 1)
+       ON CONFLICT(user_id, detected_key) DO UPDATE SET
+         food_item_id = excluded.food_item_id,
+         food_name = excluded.food_name,
+         typical_grams = ROUND((COALESCE(food_corrections.typical_grams, excluded.typical_grams) * MIN(food_corrections.times, 4) + excluded.typical_grams) / (MIN(food_corrections.times, 4) + 1)),
+         times = food_corrections.times + 1,
+         updated_at = datetime('now')`
+    )
+    .bind(newId("fc"), userId, key, foodItemId, foodName.slice(0, 120), Math.round(grams))
+    .run();
+}

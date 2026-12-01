@@ -9,6 +9,7 @@
 //    audit_log.
 import type { D1Database } from "@cloudflare/workers-types";
 import { newId } from "./ids";
+import { addDays, DEFAULT_TZ, localDate } from "./time";
 
 export type Provenance = "VERIFIED" | "REPORTED" | "ESTIMATED" | "AI_INFERRED";
 export type Confidence = "HIGH" | "MEDIUM" | "LOW";
@@ -125,7 +126,17 @@ export interface UpdateNutritionTargetFieldAction {
   unit: string;
 }
 
-export type RecommendationAction = UpdateNutritionTargetFieldAction;
+// Weekly check-in proposal: replace the whole active target (calories and
+// macros together), after the user approves it.
+export interface SetNutritionTargetsAction {
+  type: "set_nutrition_targets";
+  calories_kcal: number;
+  protein_g: number;
+  carbs_g: number;
+  fat_g: number;
+}
+
+export type RecommendationAction = UpdateNutritionTargetFieldAction | SetNutritionTargetsAction;
 
 export type ApprovalResult =
   | { ok: true; state: "APPROVED" | "REJECTED"; alreadyResolved: boolean }
@@ -349,7 +360,7 @@ export async function setNutritionTarget(
     approved?: boolean;
   }
 ): Promise<NutritionTarget> {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDate(new Date(), DEFAULT_TZ);
   // Close out any currently-active target instead of overwriting it (§8).
   await db
     .prepare(
@@ -407,12 +418,14 @@ export async function logMeal(
   userId: string,
   loggedAt: string,
   mealSlot: string | null,
-  items: NewMealItem[]
+  items: NewMealItem[],
+  localDateStr?: string
 ): Promise<Meal> {
+  // Legacy path — FitPilot 2.0 code uses repo/meals.ts#createMeal instead.
   const mealId = newId("meal");
   await db
-    .prepare(`INSERT INTO meals (id, user_id, logged_at, meal_slot, source) VALUES (?, ?, ?, ?, 'MANUAL')`)
-    .bind(mealId, userId, loggedAt, mealSlot)
+    .prepare(`INSERT INTO meals (id, user_id, logged_at, meal_slot, source, local_date) VALUES (?, ?, ?, ?, 'MANUAL', ?)`)
+    .bind(mealId, userId, loggedAt, mealSlot, localDateStr ?? localDate(new Date(loggedAt), DEFAULT_TZ))
     .run();
 
   const stmts = items.map((item) =>
@@ -448,11 +461,11 @@ export async function logMeal(
 export async function getMealsForDate(
   db: D1Database,
   userId: string,
-  dateStr: string // 'YYYY-MM-DD'
+  dateStr: string // the user's LOCAL calendar day 'YYYY-MM-DD' (see lib/time.ts)
 ): Promise<Array<Meal & { items: MealItem[] }>> {
   const { results: meals } = await db
     .prepare(
-      `SELECT * FROM meals WHERE user_id = ? AND date(logged_at) = ? ORDER BY logged_at ASC`
+      `SELECT * FROM meals WHERE user_id = ? AND COALESCE(local_date, date(logged_at)) = ? ORDER BY logged_at ASC`
     )
     .bind(userId, dateStr)
     .all<Meal>();
@@ -479,21 +492,23 @@ export async function getMealsForDate(
 export async function computeRecentProteinAverage(
   db: D1Database,
   userId: string,
-  days = 7
+  days = 7,
+  tz: string = DEFAULT_TZ
 ): Promise<{ avgProtein: number | null; daysWithData: number }> {
-  const today = new Date();
-  let total = 0;
-  let count = 0;
-  for (let i = 0; i < days; i++) {
-    const d = new Date(today);
-    d.setUTCDate(d.getUTCDate() - i);
-    const dateStr = d.toISOString().slice(0, 10);
-    const meals = await getMealsForDate(db, userId, dateStr);
-    if (meals.length === 0) continue;
-    total += sumMealTotals(meals).protein;
-    count += 1;
-  }
-  return { avgProtein: count > 0 ? Math.round(total / count) : null, daysWithData: count };
+  const today = localDate(new Date(), tz);
+  const from = addDays(today, -(days - 1));
+  const row = await db
+    .prepare(
+      `SELECT COUNT(*) AS days, COALESCE(SUM(p), 0) AS total FROM (
+         SELECT m.local_date, SUM(mi.protein_g) AS p
+           FROM meals m JOIN meal_items mi ON mi.meal_id = m.id
+          WHERE m.user_id = ? AND m.local_date BETWEEN ? AND ?
+          GROUP BY m.local_date)`
+    )
+    .bind(userId, from, today)
+    .first<{ days: number; total: number }>();
+  const count = Number(row?.days ?? 0);
+  return { avgProtein: count > 0 ? Math.round(Number(row!.total) / count) : null, daysWithData: count };
 }
 
 export function sumMealTotals(meals: Array<Meal & { items: MealItem[] }>) {
@@ -683,6 +698,24 @@ export async function resolveInsightApproval(
         protein_g: action.field === "protein_g" ? action.proposedValue : current.protein_g,
         carbs_g: action.field === "carbs_g" ? action.proposedValue : current.carbs_g,
         fat_g: action.field === "fat_g" ? action.proposedValue : current.fat_g,
+        source: "AI_INFERRED",
+        confidence: insight.confidence,
+        approved: true,
+      });
+      afterJson = JSON.stringify(nextTarget);
+    } else if (action.type === "set_nutrition_targets") {
+      const current = await getActiveNutritionTarget(db, userId);
+      const vals = [action.calories_kcal, action.protein_g, action.carbs_g, action.fat_g];
+      // Defence in depth: never apply an implausible or unsafe target even if one was stored.
+      if (vals.some((v) => !Number.isFinite(v) || v < 0) || action.calories_kcal < 1200 || action.calories_kcal > 6000) {
+        return { ok: false, error: "INVALID_ACTION" };
+      }
+      beforeJson = current ? JSON.stringify(current) : null;
+      const nextTarget = await setNutritionTarget(db, userId, {
+        calories_kcal: Math.round(action.calories_kcal),
+        protein_g: Math.round(action.protein_g),
+        carbs_g: Math.round(action.carbs_g),
+        fat_g: Math.round(action.fat_g),
         source: "AI_INFERRED",
         confidence: insight.confidence,
         approved: true,
@@ -1120,6 +1153,12 @@ export interface UserSettings {
   workout_reminders: number;
   nutrition_reminders: number;
   checkin_reminders: number;
+  // FitPilot 2.0 (migration 0005)
+  morning_time?: string;
+  evening_time?: string;
+  max_daily_notifications?: number;
+  theme?: string;
+  water_goal_ml?: number;
 }
 
 export async function getOrCreateSettings(db: D1Database, userId: string): Promise<UserSettings> {

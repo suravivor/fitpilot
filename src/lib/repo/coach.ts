@@ -1,0 +1,264 @@
+// Coach persistence: messages (chat + proactive), memory, commitments,
+// habits, notifications and push subscriptions.
+import { newId } from "../ids";
+
+// ── Messages ─────────────────────────────────────────────────────────────
+
+export type MessageKind = "chat" | "morning" | "evening" | "nudge" | "weekly" | "accountability" | "milestone";
+
+export interface CoachMessage {
+  id: string;
+  role: "user" | "coach";
+  kind: MessageKind;
+  body: string;
+  data_json: string | null;
+  read_at: string | null;
+  created_at: string;
+}
+
+/** Inserts unless a message with the same dedupe key exists. Returns null on duplicate. */
+export async function addMessage(
+  db: D1Database,
+  userId: string,
+  m: { role: "user" | "coach"; kind: MessageKind; body: string; data?: unknown; dedupeKey?: string | null }
+): Promise<CoachMessage | null> {
+  const id = newId("cm");
+  const res = await db
+    .prepare(
+      `INSERT OR IGNORE INTO coach_messages (id, user_id, role, kind, body, data_json, dedupe_key, read_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind(
+      id,
+      userId,
+      m.role,
+      m.kind,
+      m.body.slice(0, 4000),
+      m.data ? JSON.stringify(m.data).slice(0, 6000) : null,
+      m.dedupeKey ?? null,
+      m.role === "user" ? new Date().toISOString() : null
+    )
+    .run();
+  if ((res.meta?.changes ?? 0) === 0) return null;
+  return db.prepare(`SELECT * FROM coach_messages WHERE id = ?`).bind(id).first<CoachMessage>();
+}
+
+export async function listMessages(db: D1Database, userId: string, limit = 50, before?: string): Promise<CoachMessage[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT id, role, kind, body, data_json, read_at, created_at FROM coach_messages
+        WHERE user_id = ? ${before ? "AND created_at < ?" : ""} ORDER BY created_at DESC, rowid DESC LIMIT ?`
+    )
+    .bind(...(before ? [userId, before, limit] : [userId, limit]))
+    .all<CoachMessage>();
+  return (results ?? []).reverse();
+}
+
+export async function unreadCount(db: D1Database, userId: string): Promise<number> {
+  const r = await db
+    .prepare(`SELECT COUNT(*) AS n FROM coach_messages WHERE user_id = ? AND role = 'coach' AND read_at IS NULL`)
+    .bind(userId)
+    .first<{ n: number }>();
+  return Number(r?.n ?? 0);
+}
+
+export async function markAllRead(db: D1Database, userId: string) {
+  await db.prepare(`UPDATE coach_messages SET read_at = datetime('now') WHERE user_id = ? AND read_at IS NULL`).bind(userId).run();
+}
+
+export async function messageKeysSince(db: D1Database, userId: string, sinceIso: string): Promise<Set<string>> {
+  const { results } = await db
+    .prepare(`SELECT dedupe_key FROM coach_messages WHERE user_id = ? AND dedupe_key IS NOT NULL AND created_at >= ?`)
+    .bind(userId, sinceIso)
+    .all<{ dedupe_key: string }>();
+  return new Set((results ?? []).map((r) => r.dedupe_key));
+}
+
+// ── Memory ───────────────────────────────────────────────────────────────
+
+export interface MemoryItem {
+  id: string;
+  kind: "preference" | "constraint" | "note" | "decision";
+  content: string;
+  source: string;
+  created_at: string;
+}
+
+export async function listMemory(db: D1Database, userId: string): Promise<MemoryItem[]> {
+  const { results } = await db
+    .prepare(`SELECT id, kind, content, source, created_at FROM coach_memory WHERE user_id = ? AND active = 1 ORDER BY created_at DESC LIMIT 40`)
+    .bind(userId)
+    .all<MemoryItem>();
+  return results ?? [];
+}
+
+export async function addMemory(db: D1Database, userId: string, kind: MemoryItem["kind"], content: string, source: string) {
+  const text = content.trim().slice(0, 300);
+  if (!text) return null;
+  // Same text already remembered → don't duplicate.
+  const dup = await db
+    .prepare(`SELECT id FROM coach_memory WHERE user_id = ? AND active = 1 AND content = ?`)
+    .bind(userId, text)
+    .first();
+  if (dup) return null;
+  const id = newId("mem");
+  await db.prepare(`INSERT INTO coach_memory (id, user_id, kind, content, source) VALUES (?, ?, ?, ?, ?)`).bind(id, userId, kind, text, source).run();
+  return id;
+}
+
+export async function forgetMemory(db: D1Database, userId: string, id: string): Promise<boolean> {
+  const res = await db
+    .prepare(`UPDATE coach_memory SET active = 0, updated_at = datetime('now') WHERE id = ? AND user_id = ?`)
+    .bind(id, userId)
+    .run();
+  return (res.meta?.changes ?? 0) > 0;
+}
+
+// ── Commitments ──────────────────────────────────────────────────────────
+
+export type CommitmentKind = "workouts_per_week" | "weigh_ins_per_week" | "log_days_per_week";
+
+export async function listCommitments(db: D1Database, userId: string) {
+  const { results } = await db
+    .prepare(`SELECT id, kind, target_value, created_at FROM commitments WHERE user_id = ? AND active = 1`)
+    .bind(userId)
+    .all<{ id: string; kind: CommitmentKind; target_value: number; created_at: string }>();
+  return results ?? [];
+}
+
+export async function setCommitment(db: D1Database, userId: string, kind: CommitmentKind, target: number | null) {
+  const stmts = [
+    db.prepare(`UPDATE commitments SET active = 0, ended_at = datetime('now') WHERE user_id = ? AND kind = ? AND active = 1`).bind(userId, kind),
+  ];
+  if (target != null && target > 0)
+    stmts.push(db.prepare(`INSERT INTO commitments (id, user_id, kind, target_value) VALUES (?, ?, ?, ?)`).bind(newId("cmt"), userId, kind, target));
+  await db.batch(stmts);
+}
+
+// ── Habits ───────────────────────────────────────────────────────────────
+
+export interface HabitLog {
+  local_date: string;
+  water_ml: number | null;
+  sleep_hours: number | null;
+  energy: number | null;
+  hunger: number | null;
+  mood: number | null;
+  soreness: number | null;
+}
+
+export async function getHabits(db: D1Database, userId: string, from: string, to: string): Promise<HabitLog[]> {
+  const { results } = await db
+    .prepare(`SELECT local_date, water_ml, sleep_hours, energy, hunger, mood, soreness FROM habit_logs WHERE user_id = ? AND local_date BETWEEN ? AND ? ORDER BY local_date ASC`)
+    .bind(userId, from, to)
+    .all<HabitLog>();
+  return results ?? [];
+}
+
+export async function upsertHabits(
+  db: D1Database,
+  userId: string,
+  day: string,
+  patch: Partial<Omit<HabitLog, "local_date">> & { addWaterMl?: number }
+) {
+  await db
+    .prepare(`INSERT OR IGNORE INTO habit_logs (id, user_id, local_date) VALUES (?, ?, ?)`)
+    .bind(newId("hab"), userId, day)
+    .run();
+  const sets: string[] = [];
+  const vals: unknown[] = [];
+  for (const k of ["water_ml", "sleep_hours", "energy", "hunger", "mood", "soreness"] as const) {
+    if (patch[k] !== undefined) {
+      sets.push(`${k} = ?`);
+      vals.push(patch[k]);
+    }
+  }
+  if (patch.addWaterMl) {
+    sets.push(`water_ml = MAX(0, MIN(10000, COALESCE(water_ml, 0) + ?))`);
+    vals.push(patch.addWaterMl);
+  }
+  if (sets.length)
+    await db
+      .prepare(`UPDATE habit_logs SET ${sets.join(", ")}, updated_at = datetime('now') WHERE user_id = ? AND local_date = ?`)
+      .bind(...vals, userId, day)
+      .run();
+  return (await getHabits(db, userId, day, day))[0] ?? null;
+}
+
+// ── Notifications & push subscriptions ──────────────────────────────────
+
+export interface PushSub {
+  id: string;
+  endpoint: string;
+  p256dh: string | null;
+  auth: string | null;
+}
+
+export async function listPushSubs(db: D1Database, userId: string): Promise<PushSub[]> {
+  const { results } = await db
+    .prepare(`SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ? AND failure_count < 5`)
+    .bind(userId)
+    .all<PushSub>();
+  return results ?? [];
+}
+
+export async function savePushSub(db: D1Database, userId: string, s: { endpoint: string; p256dh: string; auth: string; userAgent?: string | null }) {
+  // An endpoint is unique per browser; re-subscribing moves it to this user.
+  await db
+    .prepare(
+      `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, user_agent) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth,
+         user_agent = excluded.user_agent, failure_count = 0`
+    )
+    .bind(newId("ps"), userId, s.endpoint, s.p256dh, s.auth, s.userAgent?.slice(0, 200) ?? null)
+    .run();
+}
+
+export async function deletePushSub(db: D1Database, userId: string, endpoint: string) {
+  await db.prepare(`DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?`).bind(userId, endpoint).run();
+}
+
+export async function markPushResult(db: D1Database, subId: string, ok: boolean, gone: boolean) {
+  if (gone) await db.prepare(`DELETE FROM push_subscriptions WHERE id = ?`).bind(subId).run();
+  else if (ok) await db.prepare(`UPDATE push_subscriptions SET failure_count = 0, last_success_at = datetime('now') WHERE id = ?`).bind(subId).run();
+  else await db.prepare(`UPDATE push_subscriptions SET failure_count = failure_count + 1 WHERE id = ?`).bind(subId).run();
+}
+
+/** Reserve a notification slot. Returns null if this dedupe key was already used. */
+export async function reserveNotification(
+  db: D1Database,
+  userId: string,
+  n: { kind: string; title: string; body: string; url: string; dedupeKey: string }
+): Promise<string | null> {
+  const id = newId("ntf");
+  const res = await db
+    .prepare(`INSERT OR IGNORE INTO notifications (id, user_id, kind, title, body, url, dedupe_key) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+    .bind(id, userId, n.kind, n.title.slice(0, 120), n.body.slice(0, 500), n.url, n.dedupeKey)
+    .run();
+  return (res.meta?.changes ?? 0) > 0 ? id : null;
+}
+
+export async function setNotificationStatus(db: D1Database, id: string, status: "SENT" | "FAILED" | "SKIPPED" | "NO_SUBSCRIPTION", error?: string | null) {
+  await db
+    .prepare(
+      `UPDATE notifications SET status = ?, error = ?, attempts = attempts + 1, sent_at = CASE WHEN ? = 'SENT' THEN datetime('now') ELSE sent_at END WHERE id = ?`
+    )
+    .bind(status, error?.slice(0, 300) ?? null, status, id)
+    .run();
+}
+
+export async function sentPushCountSince(db: D1Database, userId: string, sinceIso: string): Promise<number> {
+  const r = await db
+    .prepare(`SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND status = 'SENT' AND created_at >= ?`)
+    .bind(userId, sinceIso)
+    .first<{ n: number }>();
+  return Number(r?.n ?? 0);
+}
+
+export async function listNotifications(db: D1Database, userId: string, limit = 30) {
+  const { results } = await db
+    .prepare(`SELECT id, kind, title, body, url, status, created_at, sent_at FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT ?`)
+    .bind(userId, limit)
+    .all();
+  return results ?? [];
+}

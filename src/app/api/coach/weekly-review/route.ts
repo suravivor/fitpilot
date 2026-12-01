@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAi, getDb } from "@/lib/cf";
-import { auth } from "@/lib/auth";
+import { getViewer } from "@/lib/viewer";
+import { addDays, todayLocal } from "@/lib/time";
 import {
   computeWeightTrend,
   getActiveGoal,
@@ -18,11 +19,10 @@ import type { Locale } from "@/i18n";
 export const runtime = "edge";
 
 export async function GET() {
-  const session = await auth();
-  const userId = session?.user?.id;
-  if (!userId) return NextResponse.json({ error: "UNAUTHENTICATED" }, { status: 401 });
-
-  const locale = (session?.user?.locale as Locale) ?? "he";
+  const viewer = await getViewer();
+  if (!viewer) return NextResponse.json({ error: "UNAUTHENTICATED" }, { status: 401 });
+  const userId = viewer.userId;
+  const locale: Locale = viewer.locale;
   const db = getDb();
   const ai = getAi();
 
@@ -39,11 +39,9 @@ export async function GET() {
   // Average protein adherence over the last 7 days.
   let proteinRatios: number[] = [];
   if (target) {
-    const today = new Date();
+    const today = todayLocal(viewer.tz);
     for (let i = 0; i < 7; i++) {
-      const d = new Date(today);
-      d.setUTCDate(d.getUTCDate() - i);
-      const dateStr = d.toISOString().slice(0, 10);
+      const dateStr = addDays(today, -i);
       const meals = await getMealsForDate(db, userId, dateStr);
       if (meals.length === 0) continue;
       const totals = sumMealTotals(meals);

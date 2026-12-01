@@ -1,69 +1,74 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getDb } from "@/lib/cf";
-import { getUserId } from "@/lib/session";
-import { getOrCreateSettings, updateSettings, updateUserLocale, updateProfile } from "@/lib/db";
+import { json, readJson, withViewer } from "@/lib/api";
+import { getOrCreateSettings, updateProfile, updateSettings, updateUserLocale } from "@/lib/db";
+import { safeTz } from "@/lib/time";
 
 export const runtime = "edge";
 
+const hm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+
 const schema = z.object({
   locale: z.enum(["he", "en"]).optional(),
+  displayName: z.string().trim().max(40).nullable().optional(),
+  timezone: z.string().max(60).optional(),
   trackingDepth: z.enum(["minimal", "balanced", "detailed"]).optional(),
   notificationsEnabled: z.boolean().optional(),
   proactiveCoachingEnabled: z.boolean().optional(),
   workoutReminders: z.boolean().optional(),
   nutritionReminders: z.boolean().optional(),
   checkinReminders: z.boolean().optional(),
-  quietHoursStart: z.string().nullable().optional(),
-  quietHoursEnd: z.string().nullable().optional(),
+  quietHoursStart: hm.nullable().optional(),
+  quietHoursEnd: hm.nullable().optional(),
+  morningTime: hm.optional(),
+  eveningTime: hm.optional(),
+  maxDailyNotifications: z.number().int().min(0).max(8).optional(),
+  theme: z.enum(["system", "light", "dark"]).optional(),
+  waterGoalMl: z.number().int().min(500).max(6000).optional(),
+  dietaryPrefs: z.string().max(300).nullable().optional(),
+  allergies: z.string().max(300).nullable().optional(),
+  trainingDaysPerWeek: z.number().int().min(0).max(7).nullable().optional(),
+  equipment: z.enum(["gym", "home", "bodyweight"]).nullable().optional(),
+  activityLevel: z.enum(["sedentary", "light", "moderate", "active", "very_active"]).optional(),
 });
 
-export async function GET() {
-  const userId = await getUserId();
-  if (!userId) return NextResponse.json({ error: "UNAUTHENTICATED" }, { status: 401 });
+export const GET = withViewer(async ({ viewer }) => json({ settings: await getOrCreateSettings(getDb(), viewer.userId) }));
 
+export const POST = withViewer(async ({ viewer, req }) => {
+  const d = await readJson(req, schema);
   const db = getDb();
-  const settings = await getOrCreateSettings(db, userId);
-  return NextResponse.json({ settings });
-}
+  // Language never touches other data (spec §1).
+  if (d.locale) await updateUserLocale(db, viewer.userId, d.locale);
+  if (d.displayName !== undefined)
+    await db.prepare(`UPDATE users SET display_name = ?, updated_at = datetime('now') WHERE id = ?`).bind(d.displayName || null, viewer.userId).run();
 
-export async function POST(req: Request) {
-  const userId = await getUserId();
-  if (!userId) return NextResponse.json({ error: "UNAUTHENTICATED" }, { status: 401 });
+  const profile: Record<string, unknown> = {};
+  if (d.trackingDepth) profile.tracking_depth = d.trackingDepth;
+  if (d.timezone) profile.timezone = safeTz(d.timezone);
+  if (d.dietaryPrefs !== undefined) profile.dietary_prefs = d.dietaryPrefs?.trim() || null;
+  if (d.allergies !== undefined) profile.allergies = d.allergies?.trim() || null;
+  if (d.trainingDaysPerWeek !== undefined) profile.training_days_per_week = d.trainingDaysPerWeek;
+  if (d.equipment !== undefined) profile.equipment = d.equipment;
+  if (d.activityLevel) profile.activity_level = d.activityLevel;
+  if (Object.keys(profile).length) await updateProfile(db, viewer.userId, profile as Parameters<typeof updateProfile>[2]);
 
-  const body = await req.json().catch(() => null);
-  const parsed = schema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Invalid input" }, { status: 400 });
-  }
-
-  const db = getDb();
-  const d = parsed.data;
-
-  // Language is a user-controlled setting that must never touch other data
-  // (spec §1: "Changing the language must not change or delete any user data").
-  if (d.locale) await updateUserLocale(db, userId, d.locale);
-  if (d.trackingDepth) await updateProfile(db, userId, { tracking_depth: d.trackingDepth });
-
-  const settingsUpdate: Partial<{
-    notifications_enabled: number;
-    proactive_coaching_enabled: number;
-    workout_reminders: number;
-    nutrition_reminders: number;
-    checkin_reminders: number;
-    quiet_hours_start: string | null;
-    quiet_hours_end: string | null;
-  }> = {};
-  if (d.notificationsEnabled != null) settingsUpdate.notifications_enabled = d.notificationsEnabled ? 1 : 0;
-  if (d.proactiveCoachingEnabled != null)
-    settingsUpdate.proactive_coaching_enabled = d.proactiveCoachingEnabled ? 1 : 0;
-  if (d.workoutReminders != null) settingsUpdate.workout_reminders = d.workoutReminders ? 1 : 0;
-  if (d.nutritionReminders != null) settingsUpdate.nutrition_reminders = d.nutritionReminders ? 1 : 0;
-  if (d.checkinReminders != null) settingsUpdate.checkin_reminders = d.checkinReminders ? 1 : 0;
-  if (d.quietHoursStart !== undefined) settingsUpdate.quiet_hours_start = d.quietHoursStart;
-  if (d.quietHoursEnd !== undefined) settingsUpdate.quiet_hours_end = d.quietHoursEnd;
-
-  await updateSettings(db, userId, settingsUpdate);
-
-  return NextResponse.json({ ok: true });
-}
+  const s: Record<string, unknown> = {};
+  const b = (v: boolean | undefined) => (v == null ? undefined : v ? 1 : 0);
+  const map: Array<[string, unknown]> = [
+    ["notifications_enabled", b(d.notificationsEnabled)],
+    ["proactive_coaching_enabled", b(d.proactiveCoachingEnabled)],
+    ["workout_reminders", b(d.workoutReminders)],
+    ["nutrition_reminders", b(d.nutritionReminders)],
+    ["checkin_reminders", b(d.checkinReminders)],
+    ["quiet_hours_start", d.quietHoursStart],
+    ["quiet_hours_end", d.quietHoursEnd],
+    ["morning_time", d.morningTime],
+    ["evening_time", d.eveningTime],
+    ["max_daily_notifications", d.maxDailyNotifications],
+    ["theme", d.theme],
+    ["water_goal_ml", d.waterGoalMl],
+  ];
+  for (const [k, v] of map) if (v !== undefined) s[k] = v;
+  if (Object.keys(s).length) await updateSettings(db, viewer.userId, s as Parameters<typeof updateSettings>[2]);
+  return json({ ok: true });
+});

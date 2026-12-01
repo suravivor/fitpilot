@@ -1,72 +1,67 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getDb } from "@/lib/cf";
-import { getUserId } from "@/lib/session";
-import { confirmMealPhoto, getMealPhotoForUser, logMeal } from "@/lib/db";
+import { fail, json, readJson, withViewer } from "@/lib/api";
+import { getPhoto, markConfirmed } from "@/lib/repo/photos";
+import { createMeal, defaultSlotFor, getDiary, getMeal, totalsOf } from "@/lib/repo/meals";
+import { logItemSchema, resolveItems, UnresolvedItemError } from "@/lib/food/resolve";
+import { recordCorrection } from "@/lib/repo/foods";
+import { localMinutes } from "@/lib/time";
 
 export const runtime = "edge";
 
-const itemSchema = z.object({
-  foodName: z.string().min(1),
-  quantity: z.number().positive(),
-  unit: z.string().default("g"),
-  calories: z.number().min(0),
-  protein: z.number().min(0),
-  carbs: z.number().min(0),
-  fat: z.number().min(0),
-  isEstimated: z.boolean().default(true), // false once the user typed an exact weight (spec: exact weight overrides the AI estimate)
-  preparation: z.enum(["raw", "cooked", "unspecified"]).default("unspecified"),
-});
-
 const schema = z.object({
-  photoId: z.string().min(1),
+  photoId: z.string().min(1).max(64),
   mealSlot: z.enum(["breakfast", "lunch", "dinner", "snack"]).nullable().optional(),
-  items: z.array(itemSchema).min(1),
+  items: z.array(logItemSchema).min(1).max(20),
 });
 
-export async function POST(req: Request) {
-  const userId = await getUserId();
-  if (!userId) return NextResponse.json({ error: "UNAUTHENTICATED" }, { status: 401 });
-
-  const body = await req.json().catch(() => null);
-  const parsed = schema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Invalid input" }, { status: 400 });
-  }
-
+export const POST = withViewer(async ({ viewer, req }) => {
+  const body = await readJson(req, schema);
   const db = getDb();
 
-  // Ownership check BEFORE anything is created — an id belonging to
-  // another user's photo must fail here, not after a meal has already
-  // been written (see Milestone 1 Priority 3: never trust a client-
-  // supplied id without verifying it belongs to the caller).
-  const photo = await getMealPhotoForUser(db, userId, parsed.data.photoId);
-  if (!photo) {
-    return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 });
+  // Ownership first — another user's photo id is simply "not found".
+  const photo = await getPhoto(db, viewer.userId, body.photoId);
+  if (!photo) return fail("NOT_FOUND", 404);
+
+  // Idempotent: confirming the same photo twice never logs it twice.
+  if (photo.status === "CONFIRMED" && photo.meal_id) {
+    const meal = await getMeal(db, viewer.userId, photo.meal_id);
+    if (meal) {
+      const day = await getDiary(db, viewer.userId, meal.local_date);
+      return json({ ok: true, duplicate: true, meal, totals: totalsOf(day) });
+    }
   }
 
-  const loggedAt = new Date().toISOString();
+  let items;
+  try {
+    items = await resolveItems(
+      db,
+      viewer.userId,
+      body.items.map((i) => ({ ...i, estimated: i.estimated ?? true }))
+    );
+  } catch (e) {
+    if (e instanceof UnresolvedItemError) return fail("UNRESOLVED_ITEM", 422, { item: e.itemName });
+    throw e;
+  }
 
-  const meal = await logMeal(
-    db,
-    userId,
-    loggedAt,
-    parsed.data.mealSlot ?? null,
-    parsed.data.items.map((i) => ({
-      food_name: i.foodName,
-      quantity: i.quantity,
-      unit: i.unit,
-      calories_kcal: i.calories,
-      protein_g: i.protein,
-      carbs_g: i.carbs,
-      fat_g: i.fat,
-      is_estimated: i.isEstimated,
-      confidence: i.isEstimated ? "MEDIUM" : "HIGH",
-      preparation: i.preparation === "unspecified" ? null : i.preparation,
-    }))
-  );
+  const { meal, duplicate } = await createMeal(db, viewer.userId, viewer.tz, {
+    slot: body.mealSlot ?? defaultSlotFor(localMinutes(new Date(), viewer.tz)),
+    source: "PHOTO_AI",
+    photoId: photo.id,
+    clientRequestId: `photo:${photo.id}`, // natural idempotency key
+    items,
+  });
+  await markConfirmed(db, viewer.userId, photo.id, meal.id);
 
-  await confirmMealPhoto(db, userId, parsed.data.photoId, meal.id);
+  // Learn from what the user confirmed (their mapping + typical portion).
+  if (!duplicate) {
+    for (const it of body.items) {
+      if (it.detectedName && it.foodId) {
+        await recordCorrection(db, viewer.userId, it.detectedName, it.foodId, it.name, it.grams).catch(() => {});
+      }
+    }
+  }
 
-  return NextResponse.json({ ok: true, meal });
-}
+  const day = await getDiary(db, viewer.userId, meal.local_date);
+  return json({ ok: true, duplicate, meal, totals: totalsOf(day) }, duplicate ? 200 : 201);
+});
