@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { signIn } from "next-auth/react";
 import { Pilot } from "../ui/Pilot";
 import { Button } from "../ui/Button";
+import { PASSWORD_MIN_CHARS, passwordProblem, signupErrorMessage } from "@/lib/password-policy";
 
 export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
   const router = useRouter();
@@ -17,13 +18,20 @@ export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    if (signup) {
+      // Same policy as the server (src/lib/password-policy.ts).
+      const problem = passwordProblem(password);
+      if (problem) return setError(signupErrorMessage(400, problem));
+    }
     setLoading(true);
     try {
       if (signup) {
         const res = await fetch("/api/signup", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, password }) });
         if (!res.ok) {
+          // A 5xx / Cloudflare error page is not JSON: report a server fault, never a length problem.
           const data = (await res.json().catch(() => ({}))) as { error?: string };
-          setError(data.error === "EMAIL_TAKEN" ? "כבר קיים חשבון עם המייל הזה. אפשר להתחבר." : "ההרשמה לא הצליחה. בדוק את הפרטים (סיסמה של 8 תווים לפחות).");
+          if (res.status >= 500) console.error("[signup] server error", res.status, data.error ?? "(no JSON body)");
+          setError(signupErrorMessage(res.status, data.error));
           return;
         }
       }
@@ -56,8 +64,8 @@ export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
         </label>
         <label className="block">
           <span className="mb-1.5 block text-sm font-medium">סיסמה</span>
-          <input type="password" required minLength={signup ? 8 : undefined} autoComplete={signup ? "new-password" : "current-password"} value={password} onChange={(e) => setPassword(e.target.value)} className="h-12 w-full rounded-[14px] border border-line bg-paper px-3 ltr" />
-          {signup && <span className="mt-1 block text-xs text-muted">לפחות 8 תווים</span>}
+          <input type="password" required minLength={signup ? PASSWORD_MIN_CHARS : undefined} autoComplete={signup ? "new-password" : "current-password"} value={password} onChange={(e) => setPassword(e.target.value)} className="h-12 w-full rounded-[14px] border border-line bg-paper px-3 ltr" />
+          {signup && <span className="mt-1 block text-xs text-muted">לפחות {PASSWORD_MIN_CHARS} תווים</span>}
         </label>
         {error && <p role="alert" className="text-sm text-bad">{error}</p>}
         <Button type="submit" size="lg" className="w-full" disabled={loading}>
