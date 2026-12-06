@@ -38,8 +38,14 @@ interface Row extends Record<string, unknown> {
 export async function getViewer(): Promise<Viewer | null> {
   const userId = await getUserId();
   if (!userId) return null;
+  return viewerFromUserId(getDb(), userId);
+}
 
-  const db = getDb();
+/**
+ * The same viewer context, built from a user id that was already authenticated
+ * elsewhere (FitPilot Connect resolves it from an assistant key). No session logic here.
+ */
+export async function viewerFromUserId(db: D1Database, userId: string): Promise<Viewer | null> {
   const row = await db
     .prepare(
       `SELECT u.id, u.email, u.display_name, u.locale, p.*

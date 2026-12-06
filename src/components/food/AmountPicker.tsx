@@ -1,11 +1,11 @@
 "use client";
 import { useMemo, useState } from "react";
-import { macrosFor } from "@/lib/food/calc";
+import { alcoholFor, macrosFor, unitsFor } from "@/lib/food/calc";
 import { L, type Lang } from "@/lib/i18n-inline";
 import { Stepper } from "../ui/Stepper";
 import { Chip } from "../ui/Segmented";
 import { Button } from "../ui/Button";
-import { SLOT_LABEL, sourceLabel, type FoodLite, type Slot } from "./types";
+import { SLOT_LABEL, sourceLabel, type ChosenUnit, type FoodLite, type Slot } from "./types";
 
 /** Choose an amount for one food; values are computed live (same math as the server). */
 export default function AmountPicker({
@@ -23,21 +23,40 @@ export default function AmountPicker({
   initialGrams?: number;
   slot?: Slot;
   onSlot?: (s: Slot) => void;
-  onConfirm: (grams: number) => void;
+  onConfirm: (grams: number, unit?: ChosenUnit | null) => void;
   confirmLabel: string;
   busy?: boolean;
 }) {
-  const [grams, setGrams] = useState(initialGrams ?? food.serving_g ?? 100);
+  const units = useMemo(() => unitsFor(food), [food]);
+  const [grams, setGramsRaw] = useState(initialGrams ?? food.serving_g ?? 100);
+  // Only units with a defined conversion for THIS food are offered; typing grams clears the unit.
+  const [unit, setUnit] = useState<ChosenUnit | null>(!initialGrams && food.serving_g && food.serving_label ? { label: food.serving_label, count: 1 } : null);
+  const setGrams = (g: number) => {
+    setGramsRaw(g);
+    setUnit(null);
+  };
   const m = useMemo(() => macrosFor(food, grams), [food, grams]);
+  const alcohol = alcoholFor(food, grams);
   return (
     <div>
       <p className="text-xs text-muted">{sourceLabel(food.source, lang)}</p>
-      {food.serving_g ? (
-        <div className="mt-3 flex flex-wrap gap-2">
-          {[0.5, 1, 2].map((k) => (
-            <Chip key={k} active={Math.abs(grams - food.serving_g! * k) < 0.5} onClick={() => setGrams(Math.round(food.serving_g! * k))}>
-              {k === 0.5 ? L(lang, "חצי", "½") : k} {food.serving_label ?? L(lang, "מנה", "serving")}
-            </Chip>
+      {units.length > 0 ? (
+        <div className="mt-3 space-y-2">
+          {units.map((u) => (
+            <div key={u.label} className="flex flex-wrap gap-2">
+              {[0.5, 1, 2].map((k) => (
+                <Chip
+                  key={k}
+                  active={unit?.label === u.label && unit.count === k}
+                  onClick={() => {
+                    setGramsRaw(Math.round(u.g * k));
+                    setUnit({ label: u.label, count: k });
+                  }}
+                >
+                  {k === 0.5 ? L(lang, "חצי", "½") : k} {u.label}
+                </Chip>
+              ))}
+            </div>
           ))}
         </div>
       ) : null}
@@ -57,6 +76,11 @@ export default function AmountPicker({
           </div>
         ))}
       </div>
+      {alcohol ? (
+        <p className="mt-2 text-xs text-muted">
+          {L(lang, "כולל", "Includes")} <span className="ltr">{Math.round(alcohol)}g</span> {L(lang, "אלכוהול (7 קלוריות לגרם, לא נספר כפחמימות)", "alcohol (7 kcal/g, not counted as carbs)")}
+        </p>
+      ) : null}
       {slot && onSlot && (
         <div className="mt-4 flex gap-2 overflow-x-auto no-scrollbar">
           {(Object.keys(SLOT_LABEL) as Slot[]).map((s) => (
@@ -66,7 +90,7 @@ export default function AmountPicker({
           ))}
         </div>
       )}
-      <Button size="lg" className="mt-5 w-full" disabled={busy || grams <= 0} onClick={() => onConfirm(grams)}>
+      <Button size="lg" className="mt-5 w-full" disabled={busy || grams <= 0} onClick={() => onConfirm(grams, unit)}>
         {confirmLabel}
       </Button>
     </div>

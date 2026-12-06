@@ -7,17 +7,21 @@ import { safeTz } from "@/lib/time";
 export const runtime = "edge";
 
 const hm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+// Toggles may arrive as true/false or as 1/0 (the settings screen sends 1/0).
+const zb = z.union([z.boolean(), z.number().int().min(0).max(1)]).transform((v) => !!v);
 
 const schema = z.object({
   locale: z.enum(["he", "en"]).optional(),
   displayName: z.string().trim().max(40).nullable().optional(),
   timezone: z.string().max(60).optional(),
   trackingDepth: z.enum(["minimal", "balanced", "detailed"]).optional(),
-  notificationsEnabled: z.boolean().optional(),
-  proactiveCoachingEnabled: z.boolean().optional(),
-  workoutReminders: z.boolean().optional(),
-  nutritionReminders: z.boolean().optional(),
-  checkinReminders: z.boolean().optional(),
+  notificationsEnabled: zb.optional(),
+  proactiveCoachingEnabled: zb.optional(),
+  workoutReminders: zb.optional(),
+  nutritionReminders: zb.optional(),
+  waterReminders: zb.optional(),
+  weighReminders: zb.optional(),
+  checkinReminders: zb.optional(),
   quietHoursStart: hm.nullable().optional(),
   quietHoursEnd: hm.nullable().optional(),
   morningTime: hm.optional(),
@@ -59,6 +63,8 @@ export const POST = withViewer(async ({ viewer, req }) => {
     ["proactive_coaching_enabled", b(d.proactiveCoachingEnabled)],
     ["workout_reminders", b(d.workoutReminders)],
     ["nutrition_reminders", b(d.nutritionReminders)],
+    ["water_reminders", b(d.waterReminders)],
+    ["weigh_reminders", b(d.weighReminders)],
     ["checkin_reminders", b(d.checkinReminders)],
     ["quiet_hours_start", d.quietHoursStart],
     ["quiet_hours_end", d.quietHoursEnd],

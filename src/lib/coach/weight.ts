@@ -27,6 +27,12 @@ function dayNum(d: string) {
  * Exponentially smoothed trend (10%/day, Hacker's-Diet style), decaying
  * correctly across days without a weigh-in.
  */
+/** A trend needs at least two days with a weigh-in; one weigh-in is shown as a weigh-in, never as a trend. */
+export const MIN_TREND_DAYS = 2;
+export function hasTrend(w: WeighIn[]): boolean {
+  return w.length >= MIN_TREND_DAYS;
+}
+
 export function trendSeries(w: WeighIn[], alpha = 0.1): Array<WeighIn & { trend: number }> {
   const out: Array<WeighIn & { trend: number }> = [];
   let trend: number | null = null;

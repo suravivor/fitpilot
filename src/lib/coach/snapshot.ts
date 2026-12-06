@@ -1,6 +1,7 @@
 // The coach's view of one person, built only from stored data.
 // Every number the coach (or the language model) ever mentions comes from
 // here — nothing is estimated by the model.
+import { applyDayOverride, getDayOverride } from "@/lib/repo/day-target";
 import { getActiveGoal, getActiveNutritionTarget, getOrCreateSettings, listWeightEntries, type Goal, type NutritionTarget } from "../db";
 import { getDailyTotals, getDiary, totalsOf, type DayTotals, type Totals } from "../repo/meals";
 import { getActivePlan, nextPlanDay, workoutDates, type Plan, type PlanDay } from "../repo/workouts";
@@ -66,9 +67,10 @@ export async function buildSnapshot(
   const from14 = addDays(today, -13);
   const wkStart = weekStart(today);
 
-  const [goal, target, weightRows, todayMeals, days14, plan, wDates, habits, settings, commitments, memory] = await Promise.all([
+  const [goal, baseTarget, dayOverride, weightRows, todayMeals, days14, plan, wDates, habits, settings, commitments, memory] = await Promise.all([
     getActiveGoal(db, u.userId),
     getActiveNutritionTarget(db, u.userId),
+    getDayOverride(db, u.userId, today),
     listWeightEntries(db, u.userId, 90),
     getDiary(db, u.userId, today),
     getDailyTotals(db, u.userId, from14, today),
@@ -102,6 +104,8 @@ export async function buildSnapshot(
     else if (i > 0) break;
   }
 
+  // A "today only" calorie target (if the user set one) applies to today's plan; the global target is unchanged.
+  const target = applyDayOverride(baseTarget, dayOverride);
   const workoutCommit = commitments.find((c) => c.kind === "workouts_per_week")?.target_value ?? null;
 
   return {

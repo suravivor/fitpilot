@@ -50,7 +50,7 @@ function snap(over: Partial<Snapshot> = {}): Snapshot {
     ...over,
   };
 }
-const x = { suggestions: [{ key: "k", name: "קוטג'", macros: { calories: 240, protein: 28, carbs: 4, fat: 12 } }], pendingApproval: false, checkinDoneThisWeek: false };
+const x = { suggestions: [{ key: "k", name: "קוטג'", macros: { calories: 240, protein: 28, carbs: 4, fat: 12 } }], suggestionContext: null, pendingApproval: false, checkinDoneThisWeek: false };
 
 describe("coach rules", () => {
   it("afternoon protein gap → one nudge with a real suggestion and a daily dedupe key", () => {

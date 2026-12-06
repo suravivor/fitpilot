@@ -4,7 +4,10 @@ import { getActiveNutritionTarget, getOrCreateSettings } from "@/lib/db";
 import { listMemory, listNotifications } from "@/lib/repo/coach";
 import { L } from "@/lib/i18n-inline";
 import AppShell, { PageHeader } from "@/components/AppShell";
+import MaskedEmail from "@/components/settings/MaskedEmail";
 import SettingsPanel from "@/components/settings/SettingsPanel";
+import Link from "next/link";
+import { connectEnabled } from "@/lib/connect/config";
 
 export const runtime = "edge";
 
@@ -20,7 +23,16 @@ export default async function SettingsPage() {
   ]);
   return (
     <AppShell lang={lang} active={null}>
-      <PageHeader title={L(lang, "הגדרות", "Settings")} subtitle={viewer.email} />
+      <PageHeader title={L(lang, "הגדרות", "Settings")} subtitle={<MaskedEmail email={viewer.email} lang={lang} />} />
+      {connectEnabled() && (
+        <Link href="/settings/assistants" className="mb-5 flex items-center justify-between rounded-card bg-surface p-4 shadow-lift">
+          <span>
+            <span className="block font-bold">{L(lang, "עוזרות מחוברות", "Connected assistants")}</span>
+            <span className="block text-xs text-muted">{L(lang, "חיבור Instinct או עוזרת אחרת, הרשאות והצעות לאישור", "Connect Instinct or another assistant, permissions and proposals")}</span>
+          </span>
+          <span aria-hidden className="text-muted">‹</span>
+        </Link>
+      )}
       <SettingsPanel
         lang={lang}
         name={viewer.displayName ?? ""}

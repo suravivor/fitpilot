@@ -6,6 +6,8 @@ import { buildSnapshot } from "@/lib/coach/snapshot";
 import { buildExtras, deliverDue } from "@/lib/coach/engine";
 import { dailyPlan, isTrainingDay } from "@/lib/coach/rules";
 import { unreadCount } from "@/lib/repo/coach";
+import { getDiary } from "@/lib/repo/meals";
+import { proteinBySlot, SLOT_LABEL_HE, SLOT_ORDER } from "@/lib/food/protein";
 import { addDays, weekStart } from "@/lib/time";
 import { L, fmtDate } from "@/lib/i18n-inline";
 import AppShell from "@/components/AppShell";
@@ -31,6 +33,7 @@ export default async function HomePage() {
   const t = s.target;
   const training = isTrainingDay(s);
 
+  const bySlot = proteinBySlot(await getDiary(db, viewer.userId, s.today));
   const wk = weekStart(s.today);
   const week = Array.from({ length: 7 }, (_, i) => {
     const date = addDays(wk, i);
@@ -68,6 +71,18 @@ export default async function HomePage() {
         {t && (
           <div className="mt-4 rounded-card bg-surface p-4 shadow-lift">
             <ProteinBar eaten={s.todayTotals.protein} target={t.protein_g} label={L(lang, "חלבון", "Protein")} leftLabel={L(lang, "נותרו", "left")} doneLabel={L(lang, "היעד הושג", "goal reached")} />
+            <ul className="mt-2 grid grid-cols-4 gap-1 text-center text-xs" aria-label={L(lang, "חלבון לפי ארוחה", "Protein by meal")} data-testid="protein-by-slot">
+              {SLOT_ORDER.map((k) => (
+                <li key={k} className="rounded-[10px] bg-surface-2 px-1 py-1.5">
+                  <span className="block text-muted">{lang === "he" ? SLOT_LABEL_HE[k] : k}</span>
+                  {bySlot[k] == null ? (
+                    <span className="block text-muted">{L(lang, "טרם נרשם", "—")}</span>
+                  ) : (
+                    <span className="ltr block font-semibold text-protein">{Math.round(bySlot[k] as number)}g</span>
+                  )}
+                </li>
+              ))}
+            </ul>
             <div className="mt-4 flex gap-4">
               <MacroLine label={L(lang, "פחמימות", "Carbs")} eaten={s.todayTotals.carbs} target={t.carbs_g} color="bg-carbs" soft="bg-carbs-soft" leftLabel={L(lang, "נותרו", "left")} />
               <MacroLine label={L(lang, "שומן", "Fat")} eaten={s.todayTotals.fat} target={t.fat_g} color="bg-fat" soft="bg-fat-soft" leftLabel={L(lang, "נותרו", "left")} />
@@ -82,6 +97,9 @@ export default async function HomePage() {
         <div className="relative min-w-0 flex-1 rounded-card rounded-ss-[6px] bg-sage-soft p-4">
           <h2 className="font-bold leading-snug">{plan.focus.title}</h2>
           <p className="mt-1 text-[14.5px] leading-relaxed text-ink/80">{plan.focus.body}</p>
+          {plan.focus.suggestions && plan.focus.suggestions.length > 0 && plan.focus.suggestionNote && (
+            <p className="mt-3 text-xs text-ink/70" data-testid="suggestion-note">{plan.focus.suggestionNote}</p>
+          )}
           {plan.focus.suggestions && plan.focus.suggestions.length > 0 && (
             <ul className="mt-3 space-y-2">
               {plan.focus.suggestions.map((sg) => (

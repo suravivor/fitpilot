@@ -5,7 +5,7 @@ import { isPlausiblePer100, type FoodRef } from "../food/calc";
 import { normalize, rankFoods } from "../food/match";
 
 const FOOD_COLS = `id, user_id, name, name_en, aliases, category, calories_per_100, protein_per_100, carbs_per_100,
-  fat_per_100, fiber_per_100, serving_g, serving_label, source, verified, barcode`;
+  fat_per_100, fiber_per_100, serving_g, serving_label, source, verified, barcode, alcohol_per_100, units`;
 
 /** Global + this user's foods. Small table (hundreds of rows) — ranked in memory. */
 export async function loadCandidateFoods(db: D1Database, userId: string): Promise<FoodRef[]> {

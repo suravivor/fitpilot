@@ -7,8 +7,16 @@ export interface FoodLite {
   fat_per_100: number;
   serving_g?: number | null;
   serving_label?: string | null;
+  units?: string | null;
+  alcohol_per_100?: number | null;
   source?: string | null;
   user_id?: string | null;
+}
+
+/** The household unit the user picked in AmountPicker (grams remain the source of truth). */
+export interface ChosenUnit {
+  label: string;
+  count: number;
 }
 
 export type Slot = "breakfast" | "lunch" | "dinner" | "snack";

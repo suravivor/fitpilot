@@ -8,6 +8,7 @@
 //  - category toggles (nutrition / workout / check-in reminders)
 //  - at most N pushes per day (default 3), at least 2h apart, 1 per run
 //  - every message/notification has a dedupe key → never sent twice
+import { deliveredByAssistant, deliveredTopicsSince } from "./coordination";
 import { getVar } from "../cf";
 import { getFoodsByIds } from "../repo/foods";
 import {
@@ -20,7 +21,7 @@ import {
 } from "../repo/coach";
 import { buildSnapshot, type Snapshot } from "./snapshot";
 import { evaluateNudges, type CoachEvent, type Extras } from "./rules";
-import { COMBO_FOOD_IDS, suggestMeals } from "./suggest";
+import { COMBO_FOOD_IDS, nextMealTarget, suggestMeals } from "./suggest";
 import { defaultSlotFor } from "../repo/meals";
 import { hmToMinutes, inWindow, sqlTime, weekStart } from "../time";
 import { sendPush, type VapidKeys } from "../push/webpush";
@@ -43,9 +44,15 @@ export async function buildExtras(db: D1Database, s: Snapshot): Promise<Extras> 
     : { calories: 700, protein: 35 };
   const suggestions =
     remaining.calories > 120
-      ? suggestMeals(foods, remaining, defaultSlotFor(s.minutes), s.profile.dietary_prefs, s.profile.allergies, s.locale)
+      ? suggestMeals(foods, remaining, defaultSlotFor(s.minutes), s.profile.dietary_prefs, s.profile.allergies, s.locale, 2, nextMealTarget(remaining.calories, s.minutes))
       : [];
-  return { suggestions, pendingApproval: !!pending, checkinDoneThisWeek: !!checkin };
+  return {
+    suggestions,
+    // Shown with the suggestions so a single-meal idea never reads as a whole-day menu.
+    suggestionContext: remaining.calories > 120 ? { mealCalories: nextMealTarget(remaining.calories, s.minutes), remainingCalories: Math.round(remaining.calories), remainingProtein: Math.max(0, Math.round(remaining.protein)) } : null,
+    pendingApproval: !!pending,
+    checkinDoneThisWeek: !!checkin,
+  };
 }
 
 export function vapidKeys(): VapidKeys | null {
@@ -60,6 +67,8 @@ function categoryAllowed(s: Snapshot, e: CoachEvent): boolean {
   if (e.category === "nutrition") return st.nutrition_reminders === 1;
   if (e.category === "workout") return st.workout_reminders === 1;
   if (e.category === "checkin") return st.checkin_reminders === 1;
+  if (e.category === "water") return (st as { water_reminders?: number }).water_reminders !== 0;
+  if (e.category === "weigh") return (st as { weigh_reminders?: number }).weigh_reminders !== 0;
   return true;
 }
 
@@ -85,8 +94,14 @@ export async function deliverDue(db: D1Database, s: Snapshot, x: Extras, opts: {
   const dayStartUtc = new Date(s.now.getTime() - s.minutes * 60_000);
   const maxPerDay = Math.max(0, Math.min(8, s.settings.max_daily_notifications ?? 3));
   let pushedThisRun = false;
+  // Reminders the user's assistant already delivered today (e.g. on WhatsApp) are not repeated.
+  const delivered = await deliveredTopicsSince(db, s.userId, dayStartUtc);
 
   for (const e of events) {
+    if (deliveredByAssistant(e.dedupeKey, delivered)) {
+      report.skipped.push({ key: e.dedupeKey, reason: "delivered_by_assistant" });
+      continue;
+    }
     const msg = await addMessage(db, s.userId, { role: "coach", kind: e.kind, body: `${e.title}\n${e.body}`, data: { ...e.data, url: e.url }, dedupeKey: e.dedupeKey });
     if (!msg) {
       report.skipped.push({ key: e.dedupeKey, reason: "already_delivered" });

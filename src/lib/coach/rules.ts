@@ -28,10 +28,13 @@ export interface Focus {
   body: string;
   cta: { label: string; href: string } | null;
   suggestions?: Suggestion[];
+  /** Says explicitly that the suggestions are for the next meal only, with today's remaining totals. */
+  suggestionNote?: string;
 }
 
 export interface Extras {
   suggestions: Suggestion[];
+  suggestionContext: { mealCalories: number; remainingCalories: number; remainingProtein: number } | null;
   pendingApproval: boolean;
   checkinDoneThisWeek: boolean;
 }
@@ -164,6 +167,13 @@ function pickFocus(s: Snapshot, x: Extras): Focus {
         ),
         cta: { label: L(s, "צלם ארוחה", "Snap a meal"), href: "/log/photo" },
         suggestions: x.suggestions,
+        suggestionNote: x.suggestionContext
+          ? L(
+              s,
+              `הצעה לארוחה הבאה בלבד (כ-${x.suggestionContext.mealCalories} קלוריות), לא תפריט ליום. נותרו היום ${x.suggestionContext.remainingCalories} קלוריות ו-${x.suggestionContext.remainingProtein} גרם חלבון.`,
+              `An idea for your next meal only (about ${x.suggestionContext.mealCalories} kcal), not a full-day menu. Left today: ${x.suggestionContext.remainingCalories} kcal and ${x.suggestionContext.remainingProtein} g protein.`
+            )
+          : undefined,
       };
     }
     if (calLeft < -150) {
@@ -233,7 +243,7 @@ function pickFocus(s: Snapshot, x: Extras): Focus {
 
 export interface CoachEvent {
   kind: "morning" | "evening" | "nudge" | "weekly" | "accountability";
-  category: "general" | "nutrition" | "workout" | "checkin";
+  category: "general" | "nutrition" | "workout" | "checkin" | "water" | "weigh";
   priority: number; // higher wins when the daily cap is reached
   dedupeKey: string;
   title: string;
@@ -325,11 +335,26 @@ export function evaluateNudges(s: Snapshot, x: Extras): CoachEvent[] {
     });
   }
 
+  // Water reminder: only for someone already logging water today, mid-afternoon, under half the goal.
+  const waterNow = s.habitsToday?.water_ml;
+  if (waterNow != null && waterNow > 0 && waterNow < s.waterGoalMl / 2 && within(s, 16 * 60, 90)) {
+    out.push({
+      kind: "nudge",
+      category: "water",
+      priority: 1,
+      dedupeKey: `water:${s.today}`,
+      title: L(s, "כוס מים?", "Glass of water?"),
+      body: L(s, `שתית עד עכשיו ${waterNow} מ"ל מתוך ${s.waterGoalMl}. כוס עכשיו ועוד אחת עם הארוחה הבאה יקרבו אותך ליעד.`, `${waterNow} of ${s.waterGoalMl} ml so far. A glass now and one with your next meal gets you there.`),
+      url: "/",
+      data: { waterMl: waterNow },
+    });
+  }
+
   // Weigh-in reminder (mornings, at most weekly).
   if ((s.trend.daysSinceWeighIn == null || s.trend.daysSinceWeighIn >= 7) && within(s, morning, 150)) {
     out.push({
       kind: "nudge",
-      category: "checkin",
+      category: "weigh",
       priority: 1,
       dedupeKey: `weigh:${wk}`,
       title: L(s, "שקילת בוקר?", "Morning weigh-in?"),
