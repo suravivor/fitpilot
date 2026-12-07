@@ -112,7 +112,7 @@ export default function BarcodeScanner({ lang, onFound, onMissing }: { lang: Lan
           {looking ? <Loader2 size={18} className="animate-spin" /> : L(lang, "חיפוש", "Look up")}
         </Button>
       </div>
-      <p className="mt-3 text-xs text-muted">{L(lang, "המידע מגיע מ-Open Food Facts (מאגר פתוח). מוצר שלא נמצא — מוסיפים פעם אחת והוא נשמר אצלך.", "Data from Open Food Facts (open database). If a product is missing, add it once and it's saved for you.")}</p>
+      <p className="mt-3 text-xs text-muted">{L(lang, "המידע מגיע מ-Open Food Facts (© Open Food Facts contributors, ODbL), מאגר פתוח שלא נבדק על ידינו. בדוק מול התווית. מוצר שנסרק נשמר אצלך בלבד.", "Data from Open Food Facts (© Open Food Facts contributors, ODbL), an open database we haven't verified. Check against the label. Scanned products are saved for you only.")}</p>
     </div>
   );
 }

@@ -1,7 +1,10 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowUp, Loader2 } from "lucide-react";
+import { ArrowUp, Loader2, MessageCircle } from "lucide-react";
+import type { AssistantItem } from "@/lib/connect/timeline";
+import { ApprovalCard } from "../connect/ApprovalCard";
+import { ProposalPreview, STATUS } from "../connect/ProposalPreview";
 import { L, type Lang } from "@/lib/i18n-inline";
 import type { CoachMessage } from "@/lib/repo/coach";
 import { Pilot } from "../ui/Pilot";
@@ -21,7 +24,40 @@ function time(iso: string, lang: Lang) {
   return d.toLocaleString(lang === "he" ? "he-IL" : "en-US", { weekday: "short", hour: "2-digit", minute: "2-digit" });
 }
 
-export default function ChatThread({ lang, initial }: { lang: Lang; initial: CoachMessage[] }) {
+const TOPIC_LABEL: Record<string, string> = { morning_brief: "תדריך בוקר", evening_summary: "סיכום ערב", protein: "תזכורת חלבון", water: "תזכורת מים", workout: "תזכורת אימון", weigh_in: "תזכורת שקילה", checkin: "צ'ק-אין", meal_log: "תזכורת רישום" };
+const toIso = (s: string) => (s.includes("T") ? s : s.replace(" ", "T") + "Z");
+
+function AssistantEntry({ item, lang }: { item: AssistantItem; lang: Lang }) {
+  return (
+    <li className="flex items-end gap-2" data-testid="assistant-entry">
+      <span className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-full bg-carbs-soft text-ink/70" aria-hidden="true">
+        <MessageCircle size={16} />
+      </span>
+      <div className="min-w-0 max-w-[88%] flex-1 rounded-card rounded-es-[6px] border border-line bg-surface px-4 py-3">
+        <div className="mb-1 text-[11px] font-semibold text-ink/70">
+          {item.source} · <span className="font-normal text-muted">{time(item.at, lang)}</span>
+        </div>
+        {item.type === "delivery" ? (
+          <p className="text-sm">
+            {L(lang, `כבר נמסר לך: ${TOPIC_LABEL[item.topic] ?? item.topic}${item.channel === "whatsapp" ? " (בוואטסאפ)" : ""}. המאמן לא יחזור על זה היום.`, `Already delivered: ${item.topic}. The coach won't repeat it today.`)}
+          </p>
+        ) : item.proposal.status === "pending" ? (
+          <ApprovalCard proposal={item.proposal} />
+        ) : (
+          <div className="text-sm">
+            <ProposalPreview p={item.proposal} />
+            <p className="mt-2 text-xs font-semibold">
+              {STATUS[item.proposal.status] ?? item.proposal.status}
+              {item.proposal.status === "failed" && item.proposal.error === "CONFLICT" ? L(lang, " · הרישום השתנה מאז ההצעה, ולכן לא נשמר", " · the entry changed since") : ""}
+            </p>
+          </div>
+        )}
+      </div>
+    </li>
+  );
+}
+
+export default function ChatThread({ lang, initial, assistant = [] }: { lang: Lang; initial: CoachMessage[]; assistant?: AssistantItem[] }) {
   const router = useRouter();
   const [messages, setMessages] = useState(initial);
   const [text, setText] = useState("");
@@ -67,8 +103,15 @@ export default function ChatThread({ lang, initial }: { lang: Lang; initial: Coa
         </div>
       )}
       <ol className="space-y-3">
-        {messages.map((m) =>
-          m.role === "user" ? (
+        {[
+          ...messages.map((m) => ({ at: toIso(m.created_at), m, item: null as AssistantItem | null })),
+          ...assistant.map((a) => ({ at: toIso(a.at), m: null as CoachMessage | null, item: a })),
+        ]
+          .sort((x, y) => x.at.localeCompare(y.at))
+          .map(({ m: msg, item }) => {
+          if (item) return <AssistantEntry key={`a-${item.type}-${item.type === "proposal" ? item.proposal.proposalId : item.at}`} item={item} lang={lang} />;
+          const m = msg as CoachMessage;
+          return m.role === "user" ? (
             <li key={m.id} className="flex justify-end">
               <div className="max-w-[82%] whitespace-pre-line rounded-card rounded-se-[6px] bg-ink px-4 py-2.5 text-[15px] text-paper">{m.body}</div>
             </li>
@@ -76,16 +119,18 @@ export default function ChatThread({ lang, initial }: { lang: Lang; initial: Coa
             <li key={m.id} className="flex items-end gap-2">
               <Pilot size={30} mood={m.kind === "milestone" ? "cheer" : "happy"} className="shrink-0" />
               <div className="max-w-[84%] rounded-card rounded-es-[6px] bg-surface px-4 py-3 shadow-lift">
-                {m.kind !== "chat" && (
+                {(m.kind !== "chat" || assistant.length > 0) && (
                   <div className="mb-1 text-[11px] font-semibold text-sage">
-                    {KIND_LABEL[m.kind]?.[lang] ?? ""} · <span className="font-normal text-muted">{time(m.created_at, lang)}</span>
+                    {/* source label: shown always once an assistant is part of the timeline */}
+                    {assistant.length > 0 ? L(lang, "המאמן", "Coach") + (KIND_LABEL[m.kind]?.[lang] ? ` · ${KIND_LABEL[m.kind]?.[lang]}` : "") : KIND_LABEL[m.kind]?.[lang] ?? ""} ·{" "}
+                    <span className="font-normal text-muted">{time(m.created_at, lang)}</span>
                   </div>
                 )}
                 <div className="whitespace-pre-line text-[15px] leading-relaxed">{m.body}</div>
               </div>
             </li>
-          )
-        )}
+          );
+        })}
         {sending && (
           <li className="flex items-center gap-2 text-sm text-muted">
             <Pilot size={30} mood="think" /> <Loader2 size={16} className="animate-spin" /> {L(lang, "חושב…", "Thinking…")}

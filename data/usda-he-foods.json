@@ -1,0 +1,1790 @@
+{
+ "source": "USDA_SR_LEGACY",
+ "release": "2018-04",
+ "note": "Hebrew names, aliases and household units by FitPilot. Nutrition values come ONLY from the USDA file at import time; an entry whose exact description is not found is skipped and reported.",
+ "foods": [
+  {
+   "key": "chicken_breast_roasted",
+   "he": "חזה עוף מבושל/צלוי",
+   "aliases": "חזה עוף|עוף|חזה עוף בגריל|חזה עוף אפוי",
+   "category": "protein",
+   "descriptions": [
+    "Chicken, broilers or fryers, breast, meat only, cooked, roasted"
+   ],
+   "units": [
+    {
+     "label": "חזה בינוני",
+     "g": 150
+    },
+    {
+     "label": "100 גרם",
+     "g": 100
+    }
+   ],
+   "replaces": "gf_chicken_breast_cooked"
+  },
+  {
+   "key": "chicken_breast_raw",
+   "he": "חזה עוף נא",
+   "aliases": "חזה עוף נא|חזה עוף טרי",
+   "category": "protein",
+   "descriptions": [
+    "Chicken, broilers or fryers, breast, meat only, raw"
+   ],
+   "units": [
+    {
+     "label": "חזה",
+     "g": 200
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "chicken_thigh_roasted",
+   "he": "שוק/ירך עוף צלויה (בלי עור)",
+   "aliases": "פרגית|ירך עוף|שוק עוף",
+   "category": "protein",
+   "descriptions": [
+    "Chicken, broilers or fryers, thigh, meat only, cooked, roasted"
+   ],
+   "units": [
+    {
+     "label": "ירך",
+     "g": 110
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "turkey_breast_roasted",
+   "he": "חזה הודו צלוי",
+   "aliases": "הודו|חזה הודו",
+   "category": "protein",
+   "descriptions": [
+    "Turkey, whole, breast, meat only, cooked, roasted",
+    "Turkey, all classes, breast, meat only, cooked, roasted"
+   ],
+   "units": [
+    {
+     "label": "פרוסה עבה",
+     "g": 60
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "beef_ground_85_broiled",
+   "he": "בשר בקר טחון 15% שומן, צלוי",
+   "aliases": "בשר טחון|קציצת בקר|המבורגר",
+   "category": "protein",
+   "descriptions": [
+    "Beef, ground, 85% lean meat / 15% fat, patty, cooked, broiled"
+   ],
+   "units": [
+    {
+     "label": "קציצה",
+     "g": 90
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "egg_raw",
+   "he": "ביצה",
+   "aliases": "ביצה|ביצים|ביצה טרייה",
+   "category": "egg",
+   "descriptions": [
+    "Egg, whole, raw, fresh"
+   ],
+   "units": [
+    {
+     "label": "ביצה L",
+     "g": 60
+    },
+    {
+     "label": "ביצה M",
+     "g": 53
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "egg_boiled",
+   "he": "ביצה קשה",
+   "aliases": "ביצה קשה|ביצה מבושלת",
+   "category": "egg",
+   "descriptions": [
+    "Egg, whole, cooked, hard-boiled"
+   ],
+   "units": [
+    {
+     "label": "ביצה",
+     "g": 50
+    }
+   ],
+   "replaces": "gf_egg_boiled"
+  },
+  {
+   "key": "egg_scrambled",
+   "he": "ביצים מקושקשות",
+   "aliases": "מקושקשת|ביצה מקושקשת",
+   "category": "egg",
+   "descriptions": [
+    "Egg, whole, cooked, scrambled"
+   ],
+   "units": [
+    {
+     "label": "מנה (2 ביצים)",
+     "g": 120
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "egg_fried",
+   "he": "ביצת עין",
+   "aliases": "ביצת עין|ביצה מטוגנת",
+   "category": "egg",
+   "descriptions": [
+    "Egg, whole, cooked, fried"
+   ],
+   "units": [
+    {
+     "label": "ביצה",
+     "g": 46
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "egg_white",
+   "he": "חלבון ביצה",
+   "aliases": "חלבון ביצה|חלבונים",
+   "category": "egg",
+   "descriptions": [
+    "Egg, white, raw, fresh"
+   ],
+   "units": [
+    {
+     "label": "חלבון מביצה אחת",
+     "g": 33
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "milk_3",
+   "he": "חלב 3%",
+   "aliases": "חלב|חלב 3%|חלב מלא",
+   "category": "dairy",
+   "descriptions": [
+    "Milk, whole, 3.25% milkfat, with added vitamin D"
+   ],
+   "units": [
+    {
+     "label": "כוס",
+     "g": 240
+    },
+    {
+     "label": "כף",
+     "g": 15
+    }
+   ],
+   "replaces": "gf_milk_3"
+  },
+  {
+   "key": "milk_1",
+   "he": "חלב 1%",
+   "aliases": "חלב 1%|חלב דל",
+   "category": "dairy",
+   "descriptions": [
+    "Milk, lowfat, fluid, 1% milkfat, with added vitamin A and vitamin D"
+   ],
+   "units": [
+    {
+     "label": "כוס",
+     "g": 240
+    },
+    {
+     "label": "כף",
+     "g": 15
+    }
+   ],
+   "replaces": "gf_milk_1"
+  },
+  {
+   "key": "milk_skim",
+   "he": "חלב רזה",
+   "aliases": "חלב רזה|חלב 0%",
+   "category": "dairy",
+   "descriptions": [
+    "Milk, nonfat, fluid, with added vitamin A and vitamin D (fat free or skim)"
+   ],
+   "units": [
+    {
+     "label": "כוס",
+     "g": 240
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "yogurt_greek_0",
+   "he": "יוגורט יווני 0%",
+   "aliases": "יוגורט יווני|יווני 0%",
+   "category": "dairy",
+   "descriptions": [
+    "Yogurt, Greek, plain, nonfat"
+   ],
+   "units": [
+    {
+     "label": "גביע",
+     "g": 170
+    }
+   ],
+   "replaces": "gf_greek_yogurt_0"
+  },
+  {
+   "key": "yogurt_plain_whole",
+   "he": "יוגורט טבעי (מחלב מלא)",
+   "aliases": "יוגורט|יוגורט טבעי|לבן",
+   "category": "dairy",
+   "descriptions": [
+    "Yogurt, plain, whole milk, 8 grams protein per 8 ounce",
+    "Yogurt, plain, whole milk"
+   ],
+   "units": [
+    {
+     "label": "גביע",
+     "g": 150
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "yogurt_plain_lowfat",
+   "he": "יוגורט טבעי דל שומן",
+   "aliases": "יוגורט דל|יוגורט 1.5%",
+   "category": "dairy",
+   "descriptions": [
+    "Yogurt, plain, low fat, 12 grams protein per 8 ounce"
+   ],
+   "units": [
+    {
+     "label": "גביע",
+     "g": 150
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "cottage_1",
+   "he": "גבינת קוטג' 1%",
+   "aliases": "קוטג 1%|קוטג׳ דל",
+   "category": "dairy",
+   "descriptions": [
+    "Cheese, cottage, lowfat, 1% milkfat"
+   ],
+   "units": [
+    {
+     "label": "גביע",
+     "g": 250
+    },
+    {
+     "label": "כף",
+     "g": 30
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "cottage_2",
+   "he": "גבינת קוטג' 2%",
+   "aliases": "קוטג 2%",
+   "category": "dairy",
+   "descriptions": [
+    "Cheese, cottage, lowfat, 2% milkfat"
+   ],
+   "units": [
+    {
+     "label": "גביע",
+     "g": 250
+    },
+    {
+     "label": "כף",
+     "g": 30
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "cottage_creamed",
+   "he": "גבינת קוטג' (רגילה, כ-4%)",
+   "aliases": "קוטג|קוטג׳|קוטג 5%",
+   "category": "dairy",
+   "descriptions": [
+    "Cheese, cottage, creamed, large or small curd"
+   ],
+   "units": [
+    {
+     "label": "גביע",
+     "g": 250
+    },
+    {
+     "label": "כף",
+     "g": 30
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "mozzarella_part_skim",
+   "he": "מוצרלה (חלב דל)",
+   "aliases": "מוצרלה",
+   "category": "dairy",
+   "descriptions": [
+    "Cheese, mozzarella, part skim milk"
+   ],
+   "units": [
+    {
+     "label": "פרוסה",
+     "g": 20
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "feta",
+   "he": "גבינה בולגרית / פטה",
+   "aliases": "פטה|בולגרית|גבינה מלוחה",
+   "category": "dairy",
+   "descriptions": [
+    "Cheese, feta"
+   ],
+   "units": [
+    {
+     "label": "קוביה",
+     "g": 30
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "ricotta_part_skim",
+   "he": "ריקוטה (חלב דל)",
+   "aliases": "ריקוטה",
+   "category": "dairy",
+   "descriptions": [
+    "Cheese, ricotta, part skim milk"
+   ],
+   "units": [
+    {
+     "label": "כף",
+     "g": 30
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "cream_cheese",
+   "he": "גבינת שמנת",
+   "aliases": "גבינת שמנת|קרם צ'יז",
+   "category": "dairy",
+   "descriptions": [
+    "Cheese, cream"
+   ],
+   "units": [
+    {
+     "label": "כף",
+     "g": 15
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "parmesan",
+   "he": "פרמזן מגורר",
+   "aliases": "פרמזן",
+   "category": "dairy",
+   "descriptions": [
+    "Cheese, parmesan, grated"
+   ],
+   "units": [
+    {
+     "label": "כף",
+     "g": 5
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "butter",
+   "he": "חמאה",
+   "aliases": "חמאה",
+   "category": "fat",
+   "descriptions": [
+    "Butter, salted"
+   ],
+   "units": [
+    {
+     "label": "כפית",
+     "g": 5
+    },
+    {
+     "label": "כף",
+     "g": 14
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "olive_oil",
+   "he": "שמן זית",
+   "aliases": "שמן זית|שמן",
+   "category": "fat",
+   "descriptions": [
+    "Oil, olive, salad or cooking"
+   ],
+   "units": [
+    {
+     "label": "כפית",
+     "g": 5
+    },
+    {
+     "label": "כף",
+     "g": 14
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "canola_oil",
+   "he": "שמן קנולה",
+   "aliases": "קנולה",
+   "category": "fat",
+   "descriptions": [
+    "Oil, canola"
+   ],
+   "units": [
+    {
+     "label": "כף",
+     "g": 14
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "bread_whole_wheat",
+   "he": "לחם מלא",
+   "aliases": "לחם מלא|לחם חיטה מלאה",
+   "category": "grain",
+   "descriptions": [
+    "Bread, whole-wheat, commercially prepared"
+   ],
+   "units": [
+    {
+     "label": "פרוסה",
+     "g": 30
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "bread_white",
+   "he": "לחם לבן",
+   "aliases": "לחם|לחם לבן",
+   "category": "grain",
+   "descriptions": [
+    "Bread, white, commercially prepared (includes soft bread crumbs)"
+   ],
+   "units": [
+    {
+     "label": "פרוסה",
+     "g": 28
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "bread_rye",
+   "he": "לחם שיפון",
+   "aliases": "שיפון",
+   "category": "grain",
+   "descriptions": [
+    "Bread, rye"
+   ],
+   "units": [
+    {
+     "label": "פרוסה",
+     "g": 32
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "pita_white",
+   "he": "פיתה",
+   "aliases": "פיתה|פיתה לבנה",
+   "category": "grain",
+   "descriptions": [
+    "Bread, pita, white, enriched"
+   ],
+   "units": [
+    {
+     "label": "פיתה",
+     "g": 75
+    },
+    {
+     "label": "חצי פיתה",
+     "g": 38
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "pita_whole",
+   "he": "פיתה מחיטה מלאה",
+   "aliases": "פיתה מלאה",
+   "category": "grain",
+   "descriptions": [
+    "Bread, pita, whole-wheat"
+   ],
+   "units": [
+    {
+     "label": "פיתה",
+     "g": 64
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "bagel",
+   "he": "בייגל",
+   "aliases": "בייגל",
+   "category": "grain",
+   "descriptions": [
+    "Bagels, plain, enriched, with calcium propionate (includes onion, poppy, sesame)"
+   ],
+   "units": [
+    {
+     "label": "בייגל",
+     "g": 105
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "matzo",
+   "he": "מצה",
+   "aliases": "מצה|מצות",
+   "category": "grain",
+   "descriptions": [
+    "Crackers, matzo, plain"
+   ],
+   "units": [
+    {
+     "label": "מצה",
+     "g": 28
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "rice_white_cooked",
+   "he": "אורז לבן מבושל",
+   "aliases": "אורז|אורז לבן",
+   "category": "grain",
+   "descriptions": [
+    "Rice, white, long-grain, regular, enriched, cooked"
+   ],
+   "units": [
+    {
+     "label": "כוס",
+     "g": 158
+    },
+    {
+     "label": "כף",
+     "g": 12
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "rice_brown_cooked",
+   "he": "אורז מלא מבושל",
+   "aliases": "אורז מלא",
+   "category": "grain",
+   "descriptions": [
+    "Rice, brown, long-grain, cooked"
+   ],
+   "units": [
+    {
+     "label": "כוס",
+     "g": 195
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "pasta_cooked",
+   "he": "פסטה מבושלת",
+   "aliases": "פסטה|ספגטי|מקרוני",
+   "category": "grain",
+   "descriptions": [
+    "Pasta, cooked, enriched, without added salt"
+   ],
+   "units": [
+    {
+     "label": "כוס",
+     "g": 140
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "quinoa_cooked",
+   "he": "קינואה מבושלת",
+   "aliases": "קינואה",
+   "category": "grain",
+   "descriptions": [
+    "Quinoa, cooked"
+   ],
+   "units": [
+    {
+     "label": "כוס",
+     "g": 185
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "couscous_cooked",
+   "he": "קוסקוס מבושל",
+   "aliases": "קוסקוס",
+   "category": "grain",
+   "descriptions": [
+    "Couscous, cooked"
+   ],
+   "units": [
+    {
+     "label": "כוס",
+     "g": 157
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "bulgur_cooked",
+   "he": "בורגול מבושל",
+   "aliases": "בורגול",
+   "category": "grain",
+   "descriptions": [
+    "Bulgur, cooked"
+   ],
+   "units": [
+    {
+     "label": "כוס",
+     "g": 182
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "oats_dry",
+   "he": "שיבולת שועל (יבשה)",
+   "aliases": "קוואקר|שיבולת שועל|דייסת שיבולת",
+   "category": "grain",
+   "descriptions": [
+    "Cereals, oats, regular and quick, not fortified, dry"
+   ],
+   "units": [
+    {
+     "label": "כף",
+     "g": 10
+    },
+    {
+     "label": "חצי כוס",
+     "g": 40
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "rice_cakes",
+   "he": "פריכיות אורז",
+   "aliases": "פריכית|פריכיות",
+   "category": "grain",
+   "descriptions": [
+    "Rice cakes, brown rice, plain"
+   ],
+   "units": [
+    {
+     "label": "פריכית",
+     "g": 9
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "granola",
+   "he": "גרנולה",
+   "aliases": "גרנולה",
+   "category": "grain",
+   "descriptions": [
+    "Cereals ready-to-eat, granola, homemade"
+   ],
+   "units": [
+    {
+     "label": "כף",
+     "g": 8
+    },
+    {
+     "label": "חצי כוס",
+     "g": 60
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "potato_baked",
+   "he": "תפוח אדמה אפוי (עם קליפה)",
+   "aliases": "תפוח אדמה|תפו״א אפוי",
+   "category": "starch",
+   "descriptions": [
+    "Potatoes, baked, flesh and skin, without salt"
+   ],
+   "units": [
+    {
+     "label": "תפוח אדמה בינוני",
+     "g": 173
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "potato_boiled",
+   "he": "תפוח אדמה מבושל",
+   "aliases": "תפוח אדמה מבושל|תפוא",
+   "category": "starch",
+   "descriptions": [
+    "Potatoes, boiled, cooked without skin, flesh, without salt"
+   ],
+   "units": [
+    {
+     "label": "בינוני",
+     "g": 136
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "sweet_potato_baked",
+   "he": "בטטה אפויה",
+   "aliases": "בטטה",
+   "category": "starch",
+   "descriptions": [
+    "Sweet potato, cooked, baked in skin, flesh, without salt"
+   ],
+   "units": [
+    {
+     "label": "בטטה בינונית",
+     "g": 114
+    }
+   ],
+   "replaces": "gf_sweet_potato_baked"
+  },
+  {
+   "key": "chickpeas_cooked",
+   "he": "חומוס (גרגירים מבושלים)",
+   "aliases": "גרגירי חומוס|חומוס מבושל",
+   "category": "legume",
+   "descriptions": [
+    "Chickpeas (garbanzo beans, bengal gram), mature seeds, cooked, boiled, without salt"
+   ],
+   "units": [
+    {
+     "label": "כוס",
+     "g": 164
+    },
+    {
+     "label": "כף",
+     "g": 15
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "lentils_cooked",
+   "he": "עדשים מבושלות",
+   "aliases": "עדשים",
+   "category": "legume",
+   "descriptions": [
+    "Lentils, mature seeds, cooked, boiled, without salt"
+   ],
+   "units": [
+    {
+     "label": "כוס",
+     "g": 198
+    }
+   ],
+   "replaces": "gf_lentils_cooked"
+  },
+  {
+   "key": "black_beans_cooked",
+   "he": "שעועית שחורה מבושלת",
+   "aliases": "שעועית שחורה",
+   "category": "legume",
+   "descriptions": [
+    "Beans, black, mature seeds, cooked, boiled, without salt"
+   ],
+   "units": [
+    {
+     "label": "כוס",
+     "g": 172
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "hummus_commercial",
+   "he": "חומוס (ממרח)",
+   "aliases": "חומוס|ממרח חומוס",
+   "category": "legume",
+   "descriptions": [
+    "Hummus, commercial"
+   ],
+   "units": [
+    {
+     "label": "כף",
+     "g": 15
+    },
+    {
+     "label": "מנה",
+     "g": 80
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "falafel",
+   "he": "פלאפל",
+   "aliases": "פלאפל|כדור פלאפל",
+   "category": "legume",
+   "descriptions": [
+    "Falafel, home-prepared"
+   ],
+   "units": [
+    {
+     "label": "כדור",
+     "g": 17
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "tahini",
+   "he": "טחינה גולמית",
+   "aliases": "טחינה|טחינה גולמית",
+   "category": "fat",
+   "descriptions": [
+    "Seeds, sesame butter, tahini, from roasted and toasted kernels (most common type)"
+   ],
+   "units": [
+    {
+     "label": "כף",
+     "g": 15
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "edamame",
+   "he": "אדממה",
+   "aliases": "אדממה",
+   "category": "legume",
+   "descriptions": [
+    "Edamame, frozen, prepared"
+   ],
+   "units": [
+    {
+     "label": "כוס",
+     "g": 155
+    }
+   ],
+   "replaces": "gf_edamame"
+  },
+  {
+   "key": "tofu_firm",
+   "he": "טופו קשה",
+   "aliases": "טופו",
+   "category": "legume",
+   "descriptions": [
+    "Tofu, raw, firm, prepared with calcium sulfate"
+   ],
+   "units": [
+    {
+     "label": "קוביה",
+     "g": 85
+    }
+   ],
+   "replaces": "gf_tofu_firm"
+  },
+  {
+   "key": "tuna_water",
+   "he": "טונה במים (מסוננת)",
+   "aliases": "טונה|טונה במים",
+   "category": "protein",
+   "descriptions": [
+    "Fish, tuna, light, canned in water, drained solids"
+   ],
+   "units": [
+    {
+     "label": "קופסה",
+     "g": 112
+    }
+   ],
+   "replaces": "gf_tuna_water"
+  },
+  {
+   "key": "salmon_farmed_cooked",
+   "he": "סלמון אפוי",
+   "aliases": "סלמון|סלמון אפוי",
+   "category": "protein",
+   "descriptions": [
+    "Fish, salmon, Atlantic, farmed, cooked, dry heat"
+   ],
+   "units": [
+    {
+     "label": "נתח",
+     "g": 150
+    }
+   ],
+   "replaces": "gf_salmon_baked"
+  },
+  {
+   "key": "tilapia_cooked",
+   "he": "אמנון (טילפיה) מבושל",
+   "aliases": "אמנון|טילפיה",
+   "category": "protein",
+   "descriptions": [
+    "Fish, tilapia, cooked, dry heat"
+   ],
+   "units": [
+    {
+     "label": "פילה",
+     "g": 87
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "cod_cooked",
+   "he": "בקלה מבושל",
+   "aliases": "בקלה|קוד",
+   "category": "protein",
+   "descriptions": [
+    "Fish, cod, Atlantic, cooked, dry heat"
+   ],
+   "units": [
+    {
+     "label": "פילה",
+     "g": 180
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "banana",
+   "he": "בננה",
+   "aliases": "בננה",
+   "category": "fruit",
+   "descriptions": [
+    "Bananas, raw"
+   ],
+   "units": [
+    {
+     "label": "בננה בינונית",
+     "g": 118
+    }
+   ],
+   "replaces": "gf_banana"
+  },
+  {
+   "key": "apple",
+   "he": "תפוח עץ",
+   "aliases": "תפוח|תפוח עץ",
+   "category": "fruit",
+   "descriptions": [
+    "Apples, raw, with skin"
+   ],
+   "units": [
+    {
+     "label": "תפוח בינוני",
+     "g": 182
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "orange",
+   "he": "תפוז",
+   "aliases": "תפוז",
+   "category": "fruit",
+   "descriptions": [
+    "Oranges, raw, all commercial varieties"
+   ],
+   "units": [
+    {
+     "label": "תפוז",
+     "g": 131
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "clementine",
+   "he": "קלמנטינה",
+   "aliases": "קלמנטינה|מנדרינה",
+   "category": "fruit",
+   "descriptions": [
+    "Clementines, raw"
+   ],
+   "units": [
+    {
+     "label": "יחידה",
+     "g": 74
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "strawberries",
+   "he": "תותים",
+   "aliases": "תות|תותים",
+   "category": "fruit",
+   "descriptions": [
+    "Strawberries, raw"
+   ],
+   "units": [
+    {
+     "label": "כוס",
+     "g": 152
+    }
+   ],
+   "replaces": "gf_strawberries"
+  },
+  {
+   "key": "grapes",
+   "he": "ענבים",
+   "aliases": "ענבים",
+   "category": "fruit",
+   "descriptions": [
+    "Grapes, red or green (European type, such as Thompson seedless), raw"
+   ],
+   "units": [
+    {
+     "label": "כוס",
+     "g": 151
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "watermelon",
+   "he": "אבטיח",
+   "aliases": "אבטיח",
+   "category": "fruit",
+   "descriptions": [
+    "Watermelon, raw"
+   ],
+   "units": [
+    {
+     "label": "פלח",
+     "g": 280
+    },
+    {
+     "label": "כוס קוביות",
+     "g": 152
+    }
+   ],
+   "replaces": "gf_watermelon"
+  },
+  {
+   "key": "melon",
+   "he": "מלון",
+   "aliases": "מלון",
+   "category": "fruit",
+   "descriptions": [
+    "Melons, cantaloupe, raw"
+   ],
+   "units": [
+    {
+     "label": "כוס קוביות",
+     "g": 160
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "dates_medjool",
+   "he": "תמר מג'הול",
+   "aliases": "תמר|תמרים|מג׳הול",
+   "category": "fruit",
+   "descriptions": [
+    "Dates, medjool"
+   ],
+   "units": [
+    {
+     "label": "תמר",
+     "g": 24
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "avocado",
+   "he": "אבוקדו",
+   "aliases": "אבוקדו",
+   "category": "fat",
+   "descriptions": [
+    "Avocados, raw, all commercial varieties"
+   ],
+   "units": [
+    {
+     "label": "חצי אבוקדו",
+     "g": 75
+    },
+    {
+     "label": "כף",
+     "g": 15
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "mango",
+   "he": "מנגו",
+   "aliases": "מנגו",
+   "category": "fruit",
+   "descriptions": [
+    "Mangos, raw"
+   ],
+   "units": [
+    {
+     "label": "מנגו",
+     "g": 336
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "pear",
+   "he": "אגס",
+   "aliases": "אגס",
+   "category": "fruit",
+   "descriptions": [
+    "Pears, raw"
+   ],
+   "units": [
+    {
+     "label": "אגס",
+     "g": 178
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "peach",
+   "he": "אפרסק",
+   "aliases": "אפרסק",
+   "category": "fruit",
+   "descriptions": [
+    "Peaches, yellow, raw"
+   ],
+   "units": [
+    {
+     "label": "אפרסק",
+     "g": 150
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "pomegranate",
+   "he": "רימון",
+   "aliases": "רימון",
+   "category": "fruit",
+   "descriptions": [
+    "Pomegranates, raw"
+   ],
+   "units": [
+    {
+     "label": "חצי כוס גרגרים",
+     "g": 87
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "blueberries",
+   "he": "אוכמניות",
+   "aliases": "אוכמניות",
+   "category": "fruit",
+   "descriptions": [
+    "Blueberries, raw"
+   ],
+   "units": [
+    {
+     "label": "כוס",
+     "g": 148
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "kiwi",
+   "he": "קיווי",
+   "aliases": "קיווי",
+   "category": "fruit",
+   "descriptions": [
+    "Kiwifruit, green, raw"
+   ],
+   "units": [
+    {
+     "label": "קיווי",
+     "g": 69
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "figs",
+   "he": "תאנה",
+   "aliases": "תאנה|תאנים",
+   "category": "fruit",
+   "descriptions": [
+    "Figs, raw"
+   ],
+   "units": [
+    {
+     "label": "תאנה",
+     "g": 50
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "persimmon",
+   "he": "אפרסמון",
+   "aliases": "אפרסמון",
+   "category": "fruit",
+   "descriptions": [
+    "Persimmons, japanese, raw"
+   ],
+   "units": [
+    {
+     "label": "אפרסמון",
+     "g": 168
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "tomato",
+   "he": "עגבנייה",
+   "aliases": "עגבניה|עגבנייה",
+   "category": "vegetable",
+   "descriptions": [
+    "Tomatoes, red, ripe, raw, year round average"
+   ],
+   "units": [
+    {
+     "label": "עגבנייה",
+     "g": 123
+    }
+   ],
+   "replaces": "gf_tomato"
+  },
+  {
+   "key": "cucumber",
+   "he": "מלפפון",
+   "aliases": "מלפפון",
+   "category": "vegetable",
+   "descriptions": [
+    "Cucumber, with peel, raw"
+   ],
+   "units": [
+    {
+     "label": "מלפפון",
+     "g": 100
+    }
+   ],
+   "replaces": "gf_cucumber"
+  },
+  {
+   "key": "pepper_red",
+   "he": "פלפל אדום",
+   "aliases": "פלפל|פלפל אדום|גמבה",
+   "category": "vegetable",
+   "descriptions": [
+    "Peppers, sweet, red, raw"
+   ],
+   "units": [
+    {
+     "label": "פלפל",
+     "g": 119
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "carrot",
+   "he": "גזר",
+   "aliases": "גזר",
+   "category": "vegetable",
+   "descriptions": [
+    "Carrots, raw"
+   ],
+   "units": [
+    {
+     "label": "גזר",
+     "g": 61
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "lettuce_romaine",
+   "he": "חסה",
+   "aliases": "חסה|חסה רומית",
+   "category": "vegetable",
+   "descriptions": [
+    "Lettuce, cos or romaine, raw"
+   ],
+   "units": [
+    {
+     "label": "כוס",
+     "g": 47
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "onion",
+   "he": "בצל",
+   "aliases": "בצל",
+   "category": "vegetable",
+   "descriptions": [
+    "Onions, raw"
+   ],
+   "units": [
+    {
+     "label": "בצל",
+     "g": 110
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "broccoli_cooked",
+   "he": "ברוקולי מבושל",
+   "aliases": "ברוקולי",
+   "category": "vegetable",
+   "descriptions": [
+    "Broccoli, cooked, boiled, drained, without salt"
+   ],
+   "units": [
+    {
+     "label": "כוס",
+     "g": 156
+    }
+   ],
+   "replaces": "gf_broccoli_cooked"
+  },
+  {
+   "key": "cauliflower",
+   "he": "כרובית",
+   "aliases": "כרובית",
+   "category": "vegetable",
+   "descriptions": [
+    "Cauliflower, raw"
+   ],
+   "units": [
+    {
+     "label": "כוס",
+     "g": 107
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "eggplant_cooked",
+   "he": "חציל מבושל",
+   "aliases": "חציל",
+   "category": "vegetable",
+   "descriptions": [
+    "Eggplant, cooked, boiled, drained, without salt"
+   ],
+   "units": [
+    {
+     "label": "כוס",
+     "g": 99
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "zucchini",
+   "he": "קישוא",
+   "aliases": "קישוא|זוקיני",
+   "category": "vegetable",
+   "descriptions": [
+    "Squash, summer, zucchini, includes skin, raw"
+   ],
+   "units": [
+    {
+     "label": "קישוא",
+     "g": 196
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "spinach",
+   "he": "תרד",
+   "aliases": "תרד",
+   "category": "vegetable",
+   "descriptions": [
+    "Spinach, raw"
+   ],
+   "units": [
+    {
+     "label": "כוס",
+     "g": 30
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "cabbage",
+   "he": "כרוב",
+   "aliases": "כרוב",
+   "category": "vegetable",
+   "descriptions": [
+    "Cabbage, raw"
+   ],
+   "units": [
+    {
+     "label": "כוס",
+     "g": 89
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "mushrooms",
+   "he": "פטריות",
+   "aliases": "פטריות|שמפיניון",
+   "category": "vegetable",
+   "descriptions": [
+    "Mushrooms, white, raw"
+   ],
+   "units": [
+    {
+     "label": "כוס",
+     "g": 70
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "corn_canned",
+   "he": "תירס (שימורים, מסונן)",
+   "aliases": "תירס",
+   "category": "vegetable",
+   "descriptions": [
+    "Corn, sweet, yellow, canned, whole kernel, drained solids"
+   ],
+   "units": [
+    {
+     "label": "כף",
+     "g": 15
+    },
+    {
+     "label": "חצי כוס",
+     "g": 82
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "almonds",
+   "he": "שקדים",
+   "aliases": "שקדים",
+   "category": "nuts",
+   "descriptions": [
+    "Nuts, almonds"
+   ],
+   "units": [
+    {
+     "label": "חופן (23 שקדים)",
+     "g": 28
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "walnuts",
+   "he": "אגוזי מלך",
+   "aliases": "אגוז מלך|אגוזים",
+   "category": "nuts",
+   "descriptions": [
+    "Nuts, walnuts, english"
+   ],
+   "units": [
+    {
+     "label": "חופן",
+     "g": 28
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "cashews",
+   "he": "קשיו",
+   "aliases": "קשיו",
+   "category": "nuts",
+   "descriptions": [
+    "Nuts, cashew nuts, raw"
+   ],
+   "units": [
+    {
+     "label": "חופן",
+     "g": 28
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "pistachios",
+   "he": "פיסטוק",
+   "aliases": "פיסטוק",
+   "category": "nuts",
+   "descriptions": [
+    "Nuts, pistachio nuts, raw"
+   ],
+   "units": [
+    {
+     "label": "חופן",
+     "g": 28
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "sunflower_seeds",
+   "he": "גרעיני חמנייה (קלופים)",
+   "aliases": "גרעינים|גרעיני חמניה",
+   "category": "nuts",
+   "descriptions": [
+    "Seeds, sunflower seed kernels, dried"
+   ],
+   "units": [
+    {
+     "label": "כף",
+     "g": 9
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "peanut_butter",
+   "he": "חמאת בוטנים",
+   "aliases": "חמאת בוטנים",
+   "category": "nuts",
+   "descriptions": [
+    "Peanut butter, smooth style, without salt"
+   ],
+   "units": [
+    {
+     "label": "כף",
+     "g": 16
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "honey",
+   "he": "דבש",
+   "aliases": "דבש",
+   "category": "sweet",
+   "descriptions": [
+    "Honey"
+   ],
+   "units": [
+    {
+     "label": "כפית",
+     "g": 7
+    },
+    {
+     "label": "כף",
+     "g": 21
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "sugar",
+   "he": "סוכר",
+   "aliases": "סוכר",
+   "category": "sweet",
+   "descriptions": [
+    "Sugars, granulated"
+   ],
+   "units": [
+    {
+     "label": "כפית",
+     "g": 4
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "jam",
+   "he": "ריבה",
+   "aliases": "ריבה",
+   "category": "sweet",
+   "descriptions": [
+    "Jams and preserves"
+   ],
+   "units": [
+    {
+     "label": "כף",
+     "g": 20
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "dark_chocolate",
+   "he": "שוקולד מריר 70%-85%",
+   "aliases": "שוקולד מריר",
+   "category": "sweet",
+   "descriptions": [
+    "Chocolate, dark, 70-85% cacao solids"
+   ],
+   "units": [
+    {
+     "label": "קובייה",
+     "g": 10
+    }
+   ],
+   "replaces": "gf_choc_dark"
+  },
+  {
+   "key": "orange_juice",
+   "he": "מיץ תפוזים",
+   "aliases": "מיץ תפוזים|מיץ",
+   "category": "drink",
+   "descriptions": [
+    "Orange juice, raw"
+   ],
+   "units": [
+    {
+     "label": "כוס",
+     "g": 248
+    }
+   ],
+   "replaces": "gf_orange_juice"
+  },
+  {
+   "key": "apple_juice",
+   "he": "מיץ תפוחים",
+   "aliases": "מיץ תפוחים|מיץ",
+   "category": "drink",
+   "descriptions": [
+    "Apple juice, canned or bottled, unsweetened, without added ascorbic acid"
+   ],
+   "units": [
+    {
+     "label": "כוס",
+     "g": 248
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "cola",
+   "he": "קולה",
+   "aliases": "קולה|קוקה קולה|משקה מוגז",
+   "category": "drink",
+   "descriptions": [
+    "Beverages, carbonated, cola, regular",
+    "Carbonated beverage, cola, contains caffeine"
+   ],
+   "units": [
+    {
+     "label": "פחית 330",
+     "g": 330
+    },
+    {
+     "label": "כוס",
+     "g": 250
+    }
+   ],
+   "replaces": "gf_cola"
+  },
+  {
+   "key": "coffee",
+   "he": "קפה שחור",
+   "aliases": "קפה|קפה שחור",
+   "category": "drink",
+   "descriptions": [
+    "Beverages, coffee, brewed, prepared with tap water"
+   ],
+   "units": [
+    {
+     "label": "כוס",
+     "g": 237
+    }
+   ],
+   "replaces": null
+  },
+  {
+   "key": "beer",
+   "he": "בירה",
+   "aliases": "בירה",
+   "category": "drink",
+   "descriptions": [
+    "Alcoholic beverage, beer, regular, all"
+   ],
+   "units": [
+    {
+     "label": "פחית",
+     "g": 330
+    },
+    {
+     "label": "בקבוק חצי ליטר",
+     "g": 500
+    }
+   ],
+   "replaces": "gf_beer"
+  },
+  {
+   "key": "wine_red",
+   "he": "יין אדום",
+   "aliases": "יין|יין אדום",
+   "category": "drink",
+   "descriptions": [
+    "Alcoholic beverage, wine, table, red"
+   ],
+   "units": [
+    {
+     "label": "כוס",
+     "g": 150
+    }
+   ],
+   "replaces": "gf_wine_red"
+  }
+ ]
+}

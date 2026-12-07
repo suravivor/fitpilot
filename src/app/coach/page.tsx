@@ -8,6 +8,7 @@ import { L } from "@/lib/i18n-inline";
 import AppShell from "@/components/AppShell";
 import { Pilot } from "@/components/ui/Pilot";
 import ChatThread from "@/components/coach/ChatThread";
+import { assistantTimeline } from "@/lib/connect/timeline";
 
 export const runtime = "edge";
 
@@ -15,7 +16,7 @@ export default async function CoachPage() {
   const viewer = await requirePageViewer();
   const lang = viewer.locale;
   const db = getDb();
-  const [messages, pending] = await Promise.all([listMessages(db, viewer.userId, 60), getLatestInsight(db, viewer.userId, "weekly_checkin")]);
+  const [messages, pending, assistant] = await Promise.all([listMessages(db, viewer.userId, 60), getLatestInsight(db, viewer.userId, "weekly_checkin"), assistantTimeline(db, viewer.userId)]);
   await markAllRead(db, viewer.userId);
   const hasPending = pending?.approval_state === "PENDING";
 
@@ -38,7 +39,7 @@ export default async function CoachPage() {
         <ChevronLeft size={18} className="text-muted ltr:rotate-180" />
       </Link>
 
-      <ChatThread lang={lang} initial={messages} />
+      <ChatThread lang={lang} initial={messages} assistant={assistant} />
     </AppShell>
   );
 }

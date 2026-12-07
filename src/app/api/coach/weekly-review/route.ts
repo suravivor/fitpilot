@@ -53,7 +53,7 @@ export async function GET() {
 
   const sevenDaysAgo = new Date();
   sevenDaysAgo.setUTCDate(sevenDaysAgo.getUTCDate() - 7);
-  const workoutsCompleted = workouts.filter((w) => new Date(w.started_at) >= sevenDaysAgo).length;
+  const workoutsCompleted = workouts.filter((w) => w.status === "COMPLETED" && new Date(w.started_at) >= sevenDaysAgo).length;
 
   const review = await generateWeeklyReview(ai, {
     locale,

@@ -12,13 +12,15 @@ async function load(db: D1Database, userId: string, id: string) {
   return db
     .prepare(`SELECT * FROM saved_meals WHERE id = ? AND user_id = ?`)
     .bind(id, userId)
-    .first<{ id: string; name: string; items_json: string }>();
+    .first<{ id: string; name: string; items_json: string; kind: string; servings?: number | null }>();
 }
 
 const logSchema = z.object({
   clientRequestId: z.string().min(8).max(64),
   date: z.string().optional(),
   mealSlot: z.enum(["breakfast", "lunch", "dinner", "snack"]).nullable().optional(),
+  // Recipes only: how many servings to log (1, 0.5, 1.5 …).
+  portion: z.number().positive().max(20).optional(),
 });
 
 /** Log a saved/favorite meal in one tap. */
@@ -33,17 +35,26 @@ export const POST = withViewer<{ id: string }>(async ({ viewer, req, params }) =
   } catch {
     return fail("CORRUPT_TEMPLATE", 409);
   }
+  // Recipes are frozen: they always log the values stored when the recipe was saved, scaled to
+  // the chosen portion, so later edits to a food in the database never change a saved recipe.
+  const isRecipe = saved.kind === "recipe" && !!saved.servings;
+  const k = isRecipe ? (body.portion ?? 1) / (saved.servings as number) : 1;
+  const r1 = (n: number) => Math.round(n * 10) / 10;
   let items;
   try {
     items = await resolveItems(
       db,
       viewer.userId,
       stored.map((i) => ({
-        foodId: i.food_item_id ?? null,
+        foodId: isRecipe ? null : (i.food_item_id ?? null),
         name: i.food_name,
-        grams: i.quantity,
+        grams: Math.max(0.1, r1(i.quantity * k)),
         unit: "g" as const,
-        manual: i.food_item_id ? null : { calories: i.calories_kcal, protein: i.protein_g, carbs: i.carbs_g, fat: i.fat_g },
+        ...(isRecipe ? { estimated: false } : {}),
+        manual:
+          isRecipe || !i.food_item_id
+            ? { calories: Math.round(i.calories_kcal * k), protein: r1(i.protein_g * k), carbs: r1(i.carbs_g * k), fat: r1(i.fat_g * k) }
+            : null,
       }))
     );
   } catch (e) {
@@ -55,7 +66,7 @@ export const POST = withViewer<{ id: string }>(async ({ viewer, req, params }) =
     localDate: date,
     slot: body.mealSlot ?? defaultSlotFor(localMinutes(new Date(), viewer.tz)),
     source: "TEMPLATE",
-    name: saved.name,
+    name: isRecipe ? `${saved.name}${body.portion && body.portion !== 1 ? ` (${body.portion} מנות)` : ""}` : saved.name,
     clientRequestId: body.clientRequestId,
     items,
   });

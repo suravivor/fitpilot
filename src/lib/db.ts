@@ -973,6 +973,7 @@ export async function saveCheckIn(
     trainingCompletionPct?: number | null;
     nutritionAdherencePct?: number | null;
     freeTextFeedback?: string | null;
+    readinessLevel?: number | null; // migration 0011
   }
 ): Promise<CheckIn> {
   const id = newId("ci");
@@ -995,6 +996,10 @@ export async function saveCheckIn(
       data.freeTextFeedback ?? null
     )
     .run();
+  if (data.readinessLevel != null) {
+    // Separate statement so a check-in is never lost if migration 0011 isn't applied yet.
+    await db.prepare(`UPDATE check_ins SET readiness_level = ? WHERE id = ?`).bind(data.readinessLevel, id).run().catch(() => undefined);
+  }
   const row = await db.prepare(`SELECT * FROM check_ins WHERE id = ?`).bind(id).first<CheckIn>();
   if (!row) throw new Error("Check-in creation failed");
   return row;
@@ -1022,7 +1027,8 @@ export interface SavedMeal {
   id: string;
   user_id: string;
   name: string;
-  kind: "favorite" | "repeated" | "custom";
+  kind: "favorite" | "repeated" | "custom" | "recipe";
+  servings?: number | null;
   items_json: string;
   use_count: number;
   last_used_at: string | null;
@@ -1032,15 +1038,18 @@ export async function saveMealTemplate(
   db: D1Database,
   userId: string,
   name: string,
-  kind: "favorite" | "repeated" | "custom",
-  items: NewMealItem[]
+  kind: "favorite" | "repeated" | "custom" | "recipe",
+  items: NewMealItem[],
+  servings: number | null = null
 ): Promise<SavedMeal> {
   const id = newId("sm");
   await db
     .prepare(
-      `INSERT INTO saved_meals (id, user_id, name, kind, items_json) VALUES (?, ?, ?, ?, ?)`
+      servings != null
+        ? `INSERT INTO saved_meals (id, user_id, name, kind, items_json, servings) VALUES (?, ?, ?, ?, ?, ?)`
+        : `INSERT INTO saved_meals (id, user_id, name, kind, items_json) VALUES (?, ?, ?, ?, ?)`
     )
-    .bind(id, userId, name, kind, JSON.stringify(items))
+    .bind(...(servings != null ? [id, userId, name, kind, JSON.stringify(items), servings] : [id, userId, name, kind, JSON.stringify(items)]))
     .run();
   const row = await db.prepare(`SELECT * FROM saved_meals WHERE id = ?`).bind(id).first<SavedMeal>();
   if (!row) throw new Error("Saved meal creation failed");
@@ -1159,6 +1168,10 @@ export interface UserSettings {
   max_daily_notifications?: number;
   theme?: string;
   water_goal_ml?: number;
+  // Life Coach (migration 0011). Optional: the app runs before the migration with defaults.
+  checkin_day?: number;
+  measure_snooze_until?: string | null;
+  checkin_skipped_cycle?: string | null;
 }
 
 export async function getOrCreateSettings(db: D1Database, userId: string): Promise<UserSettings> {

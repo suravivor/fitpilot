@@ -5,20 +5,42 @@ import { isPlausiblePer100, type FoodRef } from "../food/calc";
 import { normalize, rankFoods } from "../food/match";
 
 const FOOD_COLS = `id, user_id, name, name_en, aliases, category, calories_per_100, protein_per_100, carbs_per_100,
-  fat_per_100, fiber_per_100, serving_g, serving_label, source, verified, barcode`;
+  fat_per_100, fiber_per_100, serving_g, serving_label, source, verified, barcode, alcohol_per_100, units`;
 
 /** Global + this user's foods. Small table (hundreds of rows) — ranked in memory. */
 export async function loadCandidateFoods(db: D1Database, userId: string): Promise<FoodRef[]> {
   const { results } = await db
-    .prepare(`SELECT ${FOOD_COLS} FROM food_items WHERE user_id IS NULL OR user_id = ? LIMIT 5000`)
+    // Shared foods (except Open Food Facts rows) + the user's own foods, including products
+    // they scanned themselves. OFF data is never part of the shared database (ODbL decision).
+    // The Ministry of Health table (thousands of rows) is not loaded here: search reaches it through an indexed
+    // pre-filter (searchFoods), so photo/text matching and search stay within the Workers CPU budget.
+    .prepare(`SELECT ${FOOD_COLS} FROM food_items WHERE ((user_id IS NULL AND source NOT IN ('OFF', 'MOH')) OR user_id = ?) AND superseded_by IS NULL LIMIT 5000`)
     .bind(userId)
     .all<FoodRef>();
   return results ?? [];
 }
 
+/** Ministry of Health foods whose name contains the start of any query word (max 300 rows), for ranking in memory. */
+export async function mohCandidates(db: D1Database, query: string): Promise<FoodRef[]> {
+  // Prefixes both as typed (final letters, e.g. "לחם") and normalised ("לחמ"), so the index filter never misses a word.
+  const raw = query.toLowerCase().replace(/[֑-ׇ׳'`"״”“’]/g, "").split(/[^\p{L}\p{N}%]+/u);
+  const words = [...raw, ...normalize(query).split(" ")].filter((w) => w.length >= 2);
+  const likes = [...new Set(words.map((w) => `%${w.slice(0, 3).replace(/[%_]/g, "")}%`))].slice(0, 8);
+  if (!likes.length) return [];
+  try {
+    const { results } = await db
+      .prepare(`SELECT ${FOOD_COLS} FROM food_items WHERE source = 'MOH' AND user_id IS NULL AND superseded_by IS NULL AND (${likes.map(() => "name LIKE ? OR name_en LIKE ?").join(" OR ")}) LIMIT 300`)
+      .bind(...likes.flatMap((l) => [l, l]))
+      .all<FoodRef>();
+    return results ?? [];
+  } catch {
+    return [];
+  }
+}
+
 export async function searchFoods(db: D1Database, userId: string, query: string, limit = 15) {
-  const foods = await loadCandidateFoods(db, userId);
-  return rankFoods(query, foods, limit).map((s) => ({ ...s.food, score: Math.round(s.score * 100) / 100 }));
+  const [foods, moh] = await Promise.all([loadCandidateFoods(db, userId), mohCandidates(db, query)]);
+  return rankFoods(query, [...foods, ...moh], limit).map((s) => ({ ...s.food, score: Math.round(s.score * 100) / 100 }));
 }
 
 export async function getFood(db: D1Database, userId: string, id: string): Promise<FoodRef | null> {
@@ -101,9 +123,9 @@ export async function lookupBarcode(db: D1Database, userId: string, code: string
   const clean = code.replace(/\D/g, "");
   if (clean.length < 8 || clean.length > 14) return null;
 
-  // 1. Already known (the user's own product, or cached from Open Food Facts).
+  // 1. Already known: the user's own product (incl. their own earlier scan), or a shared non-OFF food.
   const local = await db
-    .prepare(`SELECT ${FOOD_COLS} FROM food_items WHERE barcode = ? AND (user_id = ? OR user_id IS NULL) ORDER BY user_id IS NULL LIMIT 1`)
+    .prepare(`SELECT ${FOOD_COLS} FROM food_items WHERE barcode = ? AND (user_id = ? OR (user_id IS NULL AND source <> 'OFF')) ORDER BY user_id IS NULL LIMIT 1`)
     .bind(clean, userId)
     .first<FoodRef>();
   if (local) return local;
@@ -145,10 +167,11 @@ export async function lookupBarcode(db: D1Database, userId: string, code: string
     .prepare(
       `INSERT INTO food_items (id, user_id, name, name_en, default_unit, calories_per_100, protein_per_100, carbs_per_100, fat_per_100,
          fiber_per_100, serving_g, serving_label, barcode, source, verified, category)
-       VALUES (?, NULL, ?, ?, 'g', ?, ?, ?, ?, ?, ?, ?, ?, 'OFF', 0, 'packaged')`
+       VALUES (?, ?, ?, ?, 'g', ?, ?, ?, ?, ?, ?, ?, ?, 'OFF', 0, 'packaged')`
     )
     .bind(
       id,
+      userId, // cached for this user only, never in the shared database
       brand ? `${name} (${brand})`.slice(0, 120) : name.slice(0, 120),
       product.product_name ?? null,
       kcal,

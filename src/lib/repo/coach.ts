@@ -262,3 +262,29 @@ export async function listNotifications(db: D1Database, userId: string, limit = 
     .all();
   return results ?? [];
 }
+
+export interface PushStatus {
+  devices: number;
+  activeDevices: number;
+  thisDevice: "registered" | "failing" | "missing" | null;
+  lastSuccessAt: string | null;
+  lastNotification: { kind: string; status: string; error: string | null; createdAt: string } | null;
+}
+
+/** Read-only Push diagnostics for one user (and, optionally, this browser's endpoint). One batch. */
+export async function pushStatus(db: D1Database, userId: string, endpoint: string | null): Promise<PushStatus> {
+  const [subs, last] = await db.batch([
+    db.prepare(`SELECT endpoint, failure_count, last_success_at FROM push_subscriptions WHERE user_id = ?`).bind(userId),
+    db.prepare(`SELECT kind, status, error, created_at FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 1`).bind(userId),
+  ]);
+  const rows = (subs.results ?? []) as Array<{ endpoint: string; failure_count: number; last_success_at: string | null }>;
+  const mine = endpoint ? rows.find((r) => r.endpoint === endpoint) : undefined;
+  const n = (last.results?.[0] ?? null) as { kind: string; status: string; error: string | null; created_at: string } | null;
+  return {
+    devices: rows.length,
+    activeDevices: rows.filter((r) => r.failure_count < 5).length,
+    thisDevice: endpoint ? (mine ? (mine.failure_count < 5 ? "registered" : "failing") : "missing") : null,
+    lastSuccessAt: rows.map((r) => r.last_success_at).filter(Boolean).sort().pop() ?? null,
+    lastNotification: n ? { kind: n.kind, status: n.status, error: n.error ? n.error.slice(0, 120) : null, createdAt: n.created_at } : null,
+  };
+}

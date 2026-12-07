@@ -31,6 +31,9 @@ export interface DiaryItem {
   quantity_low: number | null;
   quantity_high: number | null;
   detected_name: string | null;
+  unit_label?: string | null;
+  unit_count?: number | null;
+  alcohol_g?: number | null;
 }
 
 export interface DiaryMeal {
@@ -61,6 +64,9 @@ export interface NewItem {
   quantity_low?: number | null;
   quantity_high?: number | null;
   detected_name?: string | null;
+  unit_label?: string | null;
+  unit_count?: number | null;
+  alcohol_g?: number | null;
 }
 
 export interface Totals {
@@ -77,8 +83,9 @@ function itemStmt(db: D1Database, mealId: string, item: NewItem) {
     .prepare(
       `INSERT INTO meal_items
         (id, meal_id, food_item_id, food_name, quantity, unit, calories_kcal, protein_g, carbs_g, fat_g,
-         confidence, is_estimated, preparation, food_source, quantity_low, quantity_high, detected_name)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         confidence, is_estimated, preparation, food_source, quantity_low, quantity_high, detected_name,
+         unit_label, unit_count, alcohol_g)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .bind(
       newId("mi"),
@@ -97,7 +104,10 @@ function itemStmt(db: D1Database, mealId: string, item: NewItem) {
       item.food_source ?? null,
       item.quantity_low ?? null,
       item.quantity_high ?? null,
-      item.detected_name ?? null
+      item.detected_name ?? null,
+      item.unit_label ? item.unit_label.slice(0, 24) : null,
+      item.unit_label && item.unit_count ? r1(item.unit_count) : null,
+      item.alcohol_g != null ? r1(item.alcohol_g) : null
     );
 }
 

@@ -1,6 +1,8 @@
 // The coach's view of one person, built only from stored data.
 // Every number the coach (or the language model) ever mentions comes from
 // here — nothing is estimated by the model.
+import { suggestWaterGoal, waterGoalToday } from "../hydration";
+import { applyDayOverride, getDayOverride } from "@/lib/repo/day-target";
 import { getActiveGoal, getActiveNutritionTarget, getOrCreateSettings, listWeightEntries, type Goal, type NutritionTarget } from "../db";
 import { getDailyTotals, getDiary, totalsOf, type DayTotals, type Totals } from "../repo/meals";
 import { getActivePlan, nextPlanDay, workoutDates, type Plan, type PlanDay } from "../repo/workouts";
@@ -66,9 +68,10 @@ export async function buildSnapshot(
   const from14 = addDays(today, -13);
   const wkStart = weekStart(today);
 
-  const [goal, target, weightRows, todayMeals, days14, plan, wDates, habits, settings, commitments, memory] = await Promise.all([
+  const [goal, baseTarget, dayOverride, weightRows, todayMeals, days14, plan, wDates, habits, settings, commitments, memory] = await Promise.all([
     getActiveGoal(db, u.userId),
     getActiveNutritionTarget(db, u.userId),
+    getDayOverride(db, u.userId, today),
     listWeightEntries(db, u.userId, 90),
     getDiary(db, u.userId, today),
     getDailyTotals(db, u.userId, from14, today),
@@ -102,6 +105,8 @@ export async function buildSnapshot(
     else if (i > 0) break;
   }
 
+  // A "today only" calorie target (if the user set one) applies to today's plan; the global target is unchanged.
+  const target = applyDayOverride(baseTarget, dayOverride);
   const workoutCommit = commitments.find((c) => c.kind === "workouts_per_week")?.target_value ?? null;
 
   return {
@@ -139,7 +144,14 @@ export async function buildSnapshot(
     workoutDates: wDates,
     consecutiveTrainingDays: streak,
     habitsToday: habits[0] ?? null,
-    waterGoalMl: (settings as Snapshot["settings"]).water_goal_ml ?? 2500,
+    // Personal, careful hydration goal (lib/hydration.ts): the user's own goal wins; otherwise a weight/activity
+    // suggestion, none at all under a reported medical limit; +500 ml on a workout day.
+    waterGoalMl: waterGoalToday(
+      (settings as Snapshot["settings"]).water_goal_ml ?? 2500,
+      (settings as { water_goal_custom?: number }).water_goal_custom === 1,
+      suggestWaterGoal({ weightKg: lastW?.kg ?? null, activityLevel: u.profile.activity_level, healthNotes: [u.profile.allergies, u.profile.dietary_prefs].filter(Boolean).join(" ") || null }),
+      wDates.includes(today)
+    ),
     settings: settings as Snapshot["settings"],
     commitments,
     memory,

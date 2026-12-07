@@ -70,6 +70,20 @@ export default function SettingsPanel({
   const [allergies, setAllergies] = useState(profile.allergies ?? "");
   const [memory, setMemory] = useState(initialMemory);
   const [pushState, setPushState] = useState<"unsupported" | "denied" | "off" | "on" | "loading">("loading");
+  // Server view of this device: the browser alone can say "subscribed" while the server dropped it.
+  const [pushDiag, setPushDiag] = useState<{ thisDevice: "registered" | "failing" | "missing" | null; lastSuccessAt: string | null; lastNotification: { status: string; error: string | null; createdAt: string } | null } | null>(null);
+  async function loadPushDiag(endpoint: string | null) {
+    const r = await fetch("/api/push/status", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ endpoint }) });
+    if (r.ok) setPushDiag(await r.json());
+  }
+  async function reRegister() {
+    const reg = await navigator.serviceWorker.getRegistration();
+    const sub = await reg?.pushManager.getSubscription();
+    if (!sub) return setPushState("off");
+    const r = await fetch("/api/push/subscribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sub.toJSON()) });
+    toast(r.ok ? L(lang, "המכשיר נרשם מחדש להתראות", "Device re-registered") : L(lang, "הרישום נכשל", "Re-registration failed"), r.ok ? "ok" : "error");
+    loadPushDiag(sub.endpoint);
+  }
   const [editTargets, setEditTargets] = useState(false);
   const [t, setT] = useState(target ?? { calories: 2000, protein: 140, carbs: 200, fat: 65 });
   const [del, setDel] = useState(false);
@@ -82,6 +96,7 @@ export default function SettingsPanel({
       const reg = await navigator.serviceWorker.getRegistration();
       const sub = await reg?.pushManager.getSubscription();
       setPushState(sub ? "on" : "off");
+      if (sub) loadPushDiag(sub.endpoint);
     })().catch(() => setPushState("unsupported"));
   }, []);
 
@@ -183,11 +198,43 @@ export default function SettingsPanel({
           {pushState === "off" && <Button size="sm" onClick={enablePush} disabled={!pushConfigured}>{L(lang, "הפעלה", "Enable")}</Button>}
           {pushState === "on" && <Button size="sm" variant="secondary" onClick={disablePush}>{L(lang, "כיבוי", "Disable")}</Button>}
         </div>
+        {pushState === "on" && pushDiag && (
+          <div className="mt-2 rounded-[12px] bg-surface-2 p-3 text-xs" data-testid="push-diag">
+            {pushDiag.thisDevice === "registered" ? (
+              <p>{L(lang, "המכשיר רשום בשרת לקבלת התראות.", "This device is registered on the server.")}</p>
+            ) : (
+              <>
+                <p className="font-semibold">
+                  {pushDiag.thisDevice === "failing"
+                    ? L(lang, "השליחה למכשיר הזה נכשלה כמה פעמים, והשרת הפסיק לשלוח אליו.", "Sending to this device failed repeatedly, so the server stopped.")
+                    : L(lang, "הדפדפן מסומן כמנוי, אבל המכשיר לא רשום בשרת, ולכן התראות לא נשלחות אליו.", "The browser is subscribed, but the server doesn't have this device, so nothing is sent.")}
+                </p>
+                <button onClick={reRegister} className="mt-1 font-medium text-coral-strong underline">{L(lang, "רישום המכשיר מחדש", "Re-register this device")}</button>
+              </>
+            )}
+            {pushDiag.lastSuccessAt && <p className="mt-1 text-muted">{L(lang, "התראה אחרונה שהגיעה למכשיר: ", "Last delivered: ")}<span className="ltr">{new Date(pushDiag.lastSuccessAt.replace(" ", "T") + (pushDiag.lastSuccessAt.includes("Z") ? "" : "Z")).toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" })}</span></p>}
+            {pushDiag.lastNotification?.status === "FAILED" && pushDiag.lastNotification.error && (
+              <p className="mt-1 text-muted">{L(lang, "השליחה האחרונה נכשלה: ", "Last send failed: ")}<span className="ltr">{pushDiag.lastNotification.error}</span></p>
+            )}
+          </div>
+        )}
         {pushState === "on" && (
           <button
             onClick={async () => {
               const r = await fetch("/api/push/test", { method: "POST" });
-              toast(r.ok ? L(lang, "נשלחה התראת בדיקה", "Test sent") : L(lang, "השליחה נכשלה", "Send failed"), r.ok ? "ok" : "error");
+              const d = (await r.json().catch(() => ({}))) as { sent?: number; devices?: number; errors?: string[]; error?: string };
+              const delivered = r.ok && (d.sent ?? 0) > 0;
+              const msg = delivered
+                ? L(lang, `נשלחה התראת בדיקה (${d.sent}/${d.devices} מכשירים)`, `Test sent (${d.sent}/${d.devices} devices)`)
+                : d.error === "NO_SUBSCRIPTION"
+                  ? L(lang, "אין מכשיר רשום בשרת. לחצו על 'רישום המכשיר מחדש'.", "No device registered on the server. Tap 'Re-register this device'.")
+                  : d.error === "PUSH_NOT_CONFIGURED"
+                    ? L(lang, "מפתחות Push לא מוגדרים בשרת.", "Push keys are not configured on the server.")
+                    : L(lang, `השליחה נכשלה${d.errors?.[0] ? `: ${d.errors[0]}` : ""}`, `Send failed${d.errors?.[0] ? `: ${d.errors[0]}` : ""}`);
+              toast(msg, delivered ? "ok" : "error");
+              const reg = await navigator.serviceWorker.getRegistration();
+              const sub = await reg?.pushManager.getSubscription();
+              loadPushDiag(sub?.endpoint ?? null);
             }}
             className="mt-2 text-sm font-medium text-coral-strong"
           >
@@ -198,8 +245,36 @@ export default function SettingsPanel({
           <Toggle label={L(lang, "מאמן יוזם", "Proactive coach")} desc={L(lang, "פתיחת יום, סיכום ערב ותזכורות חכמות", "Morning brief, evening summary, smart nudges")} on={s.proactive_coaching_enabled === 1} onChange={(v) => set("proactive_coaching_enabled", v ? 1 : 0, "proactiveCoachingEnabled")} />
           <Toggle label={L(lang, "תזכורות תזונה", "Nutrition reminders")} on={s.nutrition_reminders === 1} onChange={(v) => set("nutrition_reminders", v ? 1 : 0, "nutritionReminders")} />
           <Toggle label={L(lang, "תזכורות אימון", "Workout reminders")} on={s.workout_reminders === 1} onChange={(v) => set("workout_reminders", v ? 1 : 0, "workoutReminders")} />
+          <Toggle label={L(lang, "תזכורת מים", "Water reminder")} desc={L(lang, "אחר הצהריים, רק אם התחלת לרשום מים באותו יום", "Afternoons, only if you started logging water that day")} on={(s as { water_reminders?: number }).water_reminders !== 0} onChange={(v) => set("water_reminders" as never, (v ? 1 : 0) as never, "waterReminders")} />
+          <Toggle label={L(lang, "תזכורת שקילה", "Weigh-in reminder")} desc={L(lang, "בבוקר, לכל היותר פעם בשבוע", "Mornings, at most weekly")} on={(s as { weigh_reminders?: number }).weigh_reminders !== 0} onChange={(v) => set("weigh_reminders" as never, (v ? 1 : 0) as never, "weighReminders")} />
           <Toggle label={L(lang, "בדיקה שבועית ושקילה", "Weekly check-in & weigh-in")} on={s.checkin_reminders === 1} onChange={(v) => set("checkin_reminders", v ? 1 : 0, "checkinReminders")} />
         </div>
+        <label className="mt-3 block text-sm">
+          <span className="mb-1 block text-xs text-muted">{L(lang, "יום הבדיקה השבועית (מדידות, שאלות קצרות וסיכום)", "Weekly check-in day (measurements, short questions, summary)")}</span>
+          <select
+            value={s.checkin_day ?? 0}
+            onChange={(e) => set("checkin_day", Number(e.target.value), "checkinDay")}
+            className="h-11 w-full rounded-[12px] border border-line bg-paper px-3"
+            data-testid="checkin-day"
+          >
+            {(lang === "he" ? ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"] : ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]).map((d, i) => (
+              <option key={i} value={i}>
+                {lang === "he" ? `יום ${d}` : d}
+                {i === 0 ? L(lang, " (ברירת מחדל)", " (default)") : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="mt-3 block text-sm">
+          <span className="mb-1 block text-xs text-muted">{L(lang, "שעת הבדיקה השבועית (ריק = שעה אחרי פתיחת היום)", "Weekly check-in time (empty = an hour after the morning brief)")}</span>
+          <input
+            type="time"
+            value={(s as { checkin_time?: string | null }).checkin_time ?? ""}
+            onChange={(e) => set("checkin_time" as never, (e.target.value || null) as never, "checkinTime")}
+            className="ltr h-11 w-full rounded-[12px] border border-line bg-paper px-3"
+            data-testid="checkin-time"
+          />
+        </label>
         <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
           {([
             ["morning_time", "morningTime", L(lang, "פתיחת יום", "Morning brief"), "08:00"],

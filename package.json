@@ -10,8 +10,11 @@
     "pages:build": "npx @cloudflare/next-on-pages",
     "preview": "npm run pages:build && wrangler pages dev .vercel/output/static",
     "deploy": "npm run pages:build && wrangler pages deploy .vercel/output/static",
-    "db:migrate:local": "wrangler d1 migrations apply fitpilot_db --local",
-    "db:migrate:remote": "wrangler d1 migrations apply fitpilot_db --remote",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "db:migrate:prod:check": "node scripts/migrate-production.mjs",
+    "db:migrate:prod": "node scripts/migrate-production.mjs --apply",
+    "verify:release": "node scripts/verify-release.mjs",
+    "verify:production": "node scripts/post-release-check.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

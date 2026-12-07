@@ -6,8 +6,9 @@ import { signIn } from "next-auth/react";
 import { Pilot } from "../ui/Pilot";
 import { Button } from "../ui/Button";
 import { PASSWORD_MIN_CHARS, passwordProblem, signupErrorMessage } from "@/lib/password-policy";
+import { safeNext } from "@/lib/safe-next";
 
-export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
+export default function AuthForm({ mode, next }: { mode: "login" | "signup"; next?: string }) {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -41,7 +42,7 @@ export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
         setError("המייל או הסיסמה לא נכונים. אחרי כמה ניסיונות שגויים, ההתחברות נחסמת ל־15 דקות.");
         return;
       }
-      router.push(signup ? "/onboarding" : "/");
+      router.push(signup ? "/onboarding" : safeNext(next));
       router.refresh();
     } catch {
       setError("אין חיבור כרגע. נסה שוב.");

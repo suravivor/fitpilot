@@ -1,5 +1,6 @@
 /** @type {import('next').NextConfig} */
-const nextConfig = {};
+// FITPILOT_BUILD is stamped at build time and reported by /api/health, so a deploy can be told apart from the previous one.
+const nextConfig = { env: { FITPILOT_BUILD: process.env.FITPILOT_BUILD ?? "dev" } };
 
 export default nextConfig;
 
