@@ -80,7 +80,8 @@ export async function buildSnapshot(
     getHabits(db, u.userId, today, today),
     getOrCreateSettings(db, u.userId),
     listCommitments(db, u.userId),
-    listMemory(db, u.userId),
+    // Only context in effect right now (0015): not before its start, not after its expiry.
+    listMemory(db, u.userId, { now, effective: true }),
   ]);
 
   const nextDay = await nextPlanDay(db, u.userId, plan);
@@ -178,7 +179,32 @@ export function factSheet(s: Snapshot): string {
     s.habitsToday?.sleep_hours != null ? `Sleep last night: ${s.habitsToday.sleep_hours} h` : "",
     s.profile.dietary_prefs ? `Dietary preferences: ${s.profile.dietary_prefs}` : "",
     s.profile.allergies ? `Allergies / avoid: ${s.profile.allergies}` : "",
-    s.memory.length ? `Things the user asked me to remember:\n${s.memory.slice(0, 12).map((m) => `  • ${m.content}`).join("\n")}` : "",
+    ...memoryLines(s.memory),
   ];
   return lines.filter(Boolean).join("\n");
+}
+
+/**
+ * Memory for the fact sheet. Context the assistant saved under the domain policy is
+ * listed apart and labelled: it came from the assistant, the user did not confirm it,
+ * and it is not a measurement.
+ */
+function memoryLines(memory: MemoryItem[]): string[] {
+  const own = memory.filter((m) => m.approval !== "auto_policy").slice(0, 12);
+  const auto = memory.filter((m) => m.approval === "auto_policy").slice(0, 8);
+  const until = (m: MemoryItem) => (m.expires_at ? `, until ${m.expires_at.slice(0, 10)}` : "");
+  const doms = (m: MemoryItem) => {
+    try {
+      const d = m.domains ? (JSON.parse(m.domains) as string[]) : [];
+      return d.length ? ` [${d.join(", ")}]` : "";
+    } catch {
+      return "";
+    }
+  };
+  return [
+    own.length ? `Things the user asked me to remember:\n${own.map((m) => `  • ${m.content}`).join("\n")}` : "",
+    auto.length
+      ? `Context reported by the user's assistant (not confirmed by the user, not a measurement):\n${auto.map((m) => `  • ${m.content}${doms(m)}${until(m)}`).join("\n")}`
+      : "",
+  ];
 }

@@ -104,7 +104,7 @@ export const PROPOSE_TOOLS: ProposeTool[] = [
     method: "POST",
     kind: "context",
     input: proposalSchemas.context,
-    summary: "Pass the coach a short, relevant fact from your conversation (constraint, upcoming event, preference, report), e.g. 'travelling Tue–Thu, hotel gym only'. Structured, max 200 chars; never a chat transcript. Saved to the coach's memory only after approval.",
+    summary: "Pass the coach a short, relevant fact from your conversation (constraint, upcoming event, preference, report), e.g. 'travelling Tue–Thu, hotel gym only'. Structured, max 200 chars; never a chat transcript. Optional domains (fitness, nutrition, sleep, water, or others), startsAt and endsAt (YYYY-MM-DD local, or ISO with offset; default validity 14 days). If EVERY domain is fitness/nutrition/sleep/water it is saved directly (approvalRequired=false); otherwise, or without domains, it waits for the user's approval. Never infer domains you were not told.",
   },
 ];
 
@@ -113,7 +113,7 @@ const getProposals: ReadTool = {
   scope: "read:proposals",
   method: "GET",
   summary: "Status of proposals sent with this key (pending/approved/rejected/expired/failed).",
-  input: z.object({ status: z.enum(["pending", "approved", "rejected", "expired", "failed"]).optional(), limit: z.coerce.number().int().min(1).max(50).optional() }),
+  input: z.object({ status: z.enum(["pending", "approved", "rejected", "expired", "failed", "auto_saved"]).optional(), limit: z.coerce.number().int().min(1).max(50).optional() }),
   async run(ctx: ToolCtx, i: { status?: string; limit?: number }) {
     const status = i.status === "expired" ? undefined : i.status;
     const rows = await listProposalsForToken(ctx.db, ctx.viewer.userId, ctx.token.id, status, i.limit ?? 20);
@@ -122,7 +122,7 @@ const getProposals: ReadTool = {
   },
   text: ((d: { proposals: Array<{ kind: string; status: string; createdAt: string }> }) =>
     d.proposals.length
-      ? d.proposals.map((p) => `${p.createdAt.slice(0, 16).replace("T", " ")} ${p.kind}: ${({ pending: "ממתין לאישור", approved: "אושר ונשמר", rejected: "נדחה", expired: "פג תוקף", failed: "נכשל", approving: "בתהליך" } as Record<string, string>)[p.status] ?? p.status}`).join("\n")
+      ? d.proposals.map((p) => `${p.createdAt.slice(0, 16).replace("T", " ")} ${p.kind}: ${({ pending: "ממתין לאישור", approved: "אושר ונשמר", auto_saved: "נשמר אוטומטית (מדיניות תחומים)", rejected: "נדחה", expired: "פג תוקף", failed: "נכשל", approving: "בתהליך" } as Record<string, string>)[p.status] ?? p.status}`).join("\n")
       : "אין הצעות.") as (d: never) => string,
 };
 

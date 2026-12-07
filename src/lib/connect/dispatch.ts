@@ -115,11 +115,12 @@ export async function handleTool(req: Request, name: string): Promise<Response> 
       await auditStatement(db, { ...base, kind: "propose", status: "error", detail: "clientRequestId reused with different content" }).run();
       return withDebug(cerror("IDEMPOTENCY_CONFLICT", 409, { message: "clientRequestId already used with different content" }));
     }
+    const autoSaved = outcome.row.status === "auto_saved";
     if (outcome.kind === "created") {
-      await db.batch([auditStatement(db, { ...base, kind: "propose", status: "ok", detail: `${propose!.kind} pending` }), markUsedStatement(db, token.id)]);
+      await db.batch([auditStatement(db, { ...base, kind: "propose", status: "ok", detail: `${propose!.kind} ${autoSaved ? "auto_saved" : "pending"}` }), markUsedStatement(db, token.id)]);
       const pid = outcome.row.id;
-      // Push goes out after the response; it never blocks or fails the proposal.
-      await runInBackground(notifyProposal(getDb(), token.userId, viewer.tz, pid).catch(() => undefined));
+      // Push goes out after the response; it never blocks or fails the proposal. Nothing to approve → no push.
+      if (!autoSaved) await runInBackground(notifyProposal(getDb(), token.userId, viewer.tz, pid).catch(() => undefined));
     }
     return withDebug(
       cjson(
@@ -127,8 +128,10 @@ export async function handleTool(req: Request, name: string): Promise<Response> 
           ok: true,
           tool: name,
           duplicateRequest: outcome.kind === "existing",
-          approvalRequired: true,
-          message: "Pending: the user must approve this inside FitPilot. Nothing has been saved yet. Check get_proposals for the result.",
+          approvalRequired: !autoSaved,
+          message: autoSaved
+            ? "Saved to the coach's context under FitPilot's domain policy (fitness/nutrition/sleep/water), marked as coming from you, not as user-approved and not as a measurement. In effect from startsAt until endsAt."
+            : "Pending: the user must approve this inside FitPilot. Nothing has been saved yet. Check get_proposals for the result.",
           proposal: publicProposal(outcome.row),
         },
         outcome.kind === "created" ? 201 : 200

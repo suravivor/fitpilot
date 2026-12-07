@@ -95,27 +95,71 @@ export interface MemoryItem {
   content: string;
   source: string;
   created_at: string;
+  // 0015 — NULL on every memory saved before it (= always in effect, as before).
+  starts_at?: string | null;
+  expires_at?: string | null;
+  domains?: string | null; // JSON array
+  approval?: "user" | "auto_policy" | null;
 }
 
-export async function listMemory(db: D1Database, userId: string): Promise<MemoryItem[]> {
+/** Provenance + validity for assistant context (0015). Omitted = the pre-0015 row shape. */
+export interface MemoryMeta {
+  startsAt?: string | null;
+  expiresAt?: string | null;
+  domains?: string[] | null;
+  approval: "user" | "auto_policy";
+  originTokenId: string;
+  proposalId: string;
+  receivedAt: string;
+}
+
+/**
+ * Active memories. `effective` (the coach's own view) = already started and not expired;
+ * otherwise (the settings list) = not expired, future ones included. Rows without
+ * starts_at/expires_at (everything before 0015) always pass, exactly as before.
+ */
+export async function listMemory(db: D1Database, userId: string, opts: { now?: Date; effective?: boolean } = {}): Promise<MemoryItem[]> {
+  const now = (opts.now ?? new Date()).toISOString();
+  const startCond = opts.effective ? `AND (starts_at IS NULL OR starts_at <= ?)` : "";
   const { results } = await db
-    .prepare(`SELECT id, kind, content, source, created_at FROM coach_memory WHERE user_id = ? AND active = 1 ORDER BY created_at DESC LIMIT 40`)
-    .bind(userId)
+    .prepare(
+      `SELECT id, kind, content, source, created_at, starts_at, expires_at, domains, approval FROM coach_memory
+        WHERE user_id = ? AND active = 1 AND (expires_at IS NULL OR expires_at > ?) ${startCond}
+        ORDER BY created_at DESC LIMIT 40`
+    )
+    .bind(...(opts.effective ? [userId, now, now] : [userId, now]))
     .all<MemoryItem>();
   return results ?? [];
 }
 
-export async function addMemory(db: D1Database, userId: string, kind: MemoryItem["kind"], content: string, source: string) {
+/** INSERT for a memory row; with meta it carries the 0015 provenance/validity columns. */
+export function memoryInsert(db: D1Database, id: string, userId: string, kind: MemoryItem["kind"], text: string, source: string, meta?: MemoryMeta) {
+  if (!meta) return db.prepare(`INSERT INTO coach_memory (id, user_id, kind, content, source) VALUES (?, ?, ?, ?, ?)`).bind(id, userId, kind, text, source);
+  return db
+    .prepare(
+      `INSERT INTO coach_memory (id, user_id, kind, content, source, starts_at, expires_at, domains, approval, origin_token_id, proposal_id, received_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind(id, userId, kind, text, source, meta.startsAt ?? null, meta.expiresAt ?? null, meta.domains?.length ? JSON.stringify(meta.domains) : null, meta.approval, meta.originTokenId, meta.proposalId, meta.receivedAt);
+}
+
+/** An identical, still-valid memory (same text and same window), or null. */
+export async function sameMemory(db: D1Database, userId: string, text: string, meta?: Pick<MemoryMeta, "startsAt" | "expiresAt">) {
+  if (!meta) return db.prepare(`SELECT id FROM coach_memory WHERE user_id = ? AND active = 1 AND content = ?`).bind(userId, text).first<{ id: string }>();
+  return db
+    .prepare(`SELECT id FROM coach_memory WHERE user_id = ? AND active = 1 AND content = ? AND starts_at IS ? AND expires_at IS ?`)
+    .bind(userId, text, meta.startsAt ?? null, meta.expiresAt ?? null)
+    .first<{ id: string }>();
+}
+
+export async function addMemory(db: D1Database, userId: string, kind: MemoryItem["kind"], content: string, source: string, meta?: MemoryMeta) {
   const text = content.trim().slice(0, 300);
   if (!text) return null;
-  // Same text already remembered → don't duplicate.
-  const dup = await db
-    .prepare(`SELECT id FROM coach_memory WHERE user_id = ? AND active = 1 AND content = ?`)
-    .bind(userId, text)
-    .first();
-  if (dup) return null;
+  // Same text already remembered (and, for structured context, the same window) → don't duplicate.
+  const dup = await sameMemory(db, userId, text, meta);
+  if (dup) return meta ? dup.id : null;
   const id = newId("mem");
-  await db.prepare(`INSERT INTO coach_memory (id, user_id, kind, content, source) VALUES (?, ?, ?, ?, ?)`).bind(id, userId, kind, text, source).run();
+  await memoryInsert(db, id, userId, kind, text, source, meta).run();
   return id;
 }
 

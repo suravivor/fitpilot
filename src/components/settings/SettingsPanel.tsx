@@ -347,7 +347,20 @@ export default function SettingsPanel({
           <ul className="divide-y divide-line">
             {memory.map((m) => (
               <li key={m.id} className="flex items-start gap-2 py-2.5 text-sm">
-                <span className="min-w-0 flex-1">{m.content}</span>
+                <span className="min-w-0 flex-1">
+                  {m.content}
+                  {m.source === "assistant" && (
+                    <span className="mt-0.5 block text-xs text-muted">
+                      {m.approval === "auto_policy"
+                        ? L(lang, "מהעוזרת · נשמר אוטומטית (לא אישרת ידנית)", "From your assistant · saved automatically (not approved by you)")
+                        : m.approval === "user"
+                          ? L(lang, "מהעוזרת · אישרת", "From your assistant · you approved")
+                          : L(lang, "מהעוזרת", "From your assistant")}
+                      {m.starts_at && m.starts_at > new Date().toISOString() ? L(lang, ` · מתחיל ${m.starts_at.slice(0, 10)}`, ` · starts ${m.starts_at.slice(0, 10)}`) : ""}
+                      {m.expires_at ? L(lang, ` · בתוקף עד ${m.expires_at.slice(0, 10)}`, ` · until ${m.expires_at.slice(0, 10)}`) : ""}
+                    </span>
+                  )}
+                </span>
                 <button
                   aria-label={L(lang, "שכח", "Forget")}
                   onClick={async () => {

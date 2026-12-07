@@ -1,8 +1,12 @@
 // Proposals: the ONLY way an assistant can cause a write. A proposal is stored
 // as pending; nothing reaches the diary until the user approves it inside
 // FitPilot with a valid session. Allowed kinds: meal, water, weight, workout.
+// One exception, decided by the user (2026-12-07): context whose every domain is
+// fitness/nutrition/sleep/water is saved to coach memory directly (status auto_saved),
+// marked as coming from the assistant. It never touches diary data, goals or plans.
 import { applyEntry, changedFields, computeAfter, entryChangesSchema, EntryEditError, loadEntry, type EntrySnapshot } from "@/lib/entry-edit";
-import { addMemory } from "@/lib/repo/coach";
+import { addMemory, memoryInsert, sameMemory, type MemoryMeta } from "@/lib/repo/coach";
+import { autoSaveEligible, ContextDatesError, isContextInstant, isStructured, resolveWindow } from "./context-policy";
 import { similarEntries } from "@/lib/food/duplicates";
 import { getDiary } from "@/lib/repo/meals";
 import { z } from "zod";
@@ -79,6 +83,11 @@ export const proposalSchemas = {
     type: z.enum(["constraint", "event", "preference", "report"]),
     text: z.string().trim().min(3).max(200),
     date: localDate.optional(),
+    // 0015 (optional, backward compatible). Requests without them behave exactly as before.
+    // domains decides the save path (fitness/nutrition/sleep/water only → saved directly; anything else → approval).
+    domains: z.array(z.string().trim().min(1).max(32)).max(8).optional(),
+    startsAt: z.string().refine(isContextInstant, "YYYY-MM-DD or ISO date-time with offset").optional(),
+    endsAt: z.string().refine(isContextInstant, "YYYY-MM-DD or ISO date-time with offset").optional(),
   }),
 } as const;
 
@@ -94,7 +103,7 @@ export interface ProposalRow {
   preview: string;
   duplicates: string | null;
   client_request_id: string;
-  status: "pending" | "approving" | "approved" | "rejected" | "expired" | "failed";
+  status: "pending" | "approving" | "approved" | "rejected" | "expired" | "failed" | "auto_saved";
   result_entity_id: string | null;
   error: string | null;
   push_status: string | null;
@@ -106,13 +115,13 @@ export interface ProposalRow {
 const r1 = (n: number) => Math.round(n);
 
 export class ProposalValidationError extends Error {
-  constructor(public code: "UNMATCHED_ITEMS" | "FUTURE_DATE" | "EMPTY" | "ENTRY_NOT_FOUND" | "INCONSISTENT_MACROS" | "NO_CHANGES" | "CONFLICT" | "NOT_FOUND", public details: Record<string, unknown>) {
+  constructor(public code: "UNMATCHED_ITEMS" | "FUTURE_DATE" | "EMPTY" | "ENTRY_NOT_FOUND" | "INCONSISTENT_MACROS" | "NO_CHANGES" | "CONFLICT" | "NOT_FOUND" | "INVALID_DATES", public details: Record<string, unknown>) {
     super(code);
   }
 }
 
 /** Server-computed preview (nutrition from FitPilot's own calculation) + possible duplicates. */
-async function buildPreview(db: D1Database, a: Actor, kind: ProposalKind, input: unknown) {
+async function buildPreview(db: D1Database, a: Actor, kind: ProposalKind, input: unknown, now = new Date()) {
   const today = todayLocal(a.tz);
   if (kind === "meal") {
     const m = input as ProposalInput<"meal">;
@@ -164,7 +173,19 @@ async function buildPreview(db: D1Database, a: Actor, kind: ProposalKind, input:
   }
   if (kind === "context") {
     const c = proposalSchemas.context.parse(input);
-    return { preview: { type: c.type, text: c.text, date: c.date ?? null }, duplicates: [] };
+    // Pre-0015 requests keep the exact preview shape they always had.
+    if (!isStructured(c)) return { preview: { type: c.type, text: c.text, date: c.date ?? null }, duplicates: [] };
+    let win;
+    try {
+      win = resolveWindow(c, now, a.tz);
+    } catch (e) {
+      if (e instanceof ContextDatesError) throw new ProposalValidationError("INVALID_DATES", { message: "endsAt must be later than startsAt" });
+      throw e;
+    }
+    return {
+      preview: { type: c.type, text: c.text, date: c.date ?? null, domains: c.domains ?? [], startsAt: win.startsAt, endsAt: win.endsAt, receivedAt: now.toISOString(), saveMode: autoSaveEligible(c) ? "auto_policy" : "approval" },
+      duplicates: [],
+    };
   }
   if (kind === "water") {
     const w = input as ProposalInput<"water">;
@@ -227,10 +248,30 @@ export async function createProposal(db: D1Database, a: Actor, tokenId: string, 
     .first<ProposalRow>();
   if (existing) return existing.payload_hash === hash ? { kind: "existing", row: existing } : { kind: "conflict" };
 
-  const { preview, duplicates } = await buildPreview(db, a, kind, input);
+  const { preview, duplicates } = await buildPreview(db, a, kind, input, now);
   const id = newId("prp");
   const expires = new Date(now.getTime() + PROPOSAL_TTL_HOURS * 3600_000).toISOString();
   try {
+    if (kind === "context" && (preview as { saveMode?: string }).saveMode === "auto_policy") {
+      // Domain policy: saved directly, in ONE atomic batch with its proposal record (status
+      // auto_saved — never 'approved', which means the user approved it in-app).
+      const c = proposalSchemas.context.parse(input);
+      const pv = preview as { startsAt: string; endsAt: string };
+      const meta: MemoryMeta = { startsAt: pv.startsAt, expiresAt: pv.endsAt, domains: c.domains, approval: "auto_policy", originTokenId: tokenId, proposalId: id, receivedAt: now.toISOString() };
+      const text = contextText(c);
+      const same = await sameMemory(db, a.userId, text, meta);
+      const memId = same?.id ?? newId("mem");
+      const stmts = [
+        db
+          .prepare(
+            `INSERT INTO assistant_proposals (id, user_id, token_id, kind, payload, payload_hash, preview, duplicates, client_request_id, status, result_entity_id, decided_at, expires_at, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'auto_saved', ?, ?, ?, ?)`
+          )
+          .bind(id, a.userId, tokenId, kind, JSON.stringify(input), hash, JSON.stringify(preview), JSON.stringify(duplicates), input.clientRequestId, memId, now.toISOString(), expires, now.toISOString()),
+      ];
+      if (!same) stmts.push(memoryInsert(db, memId, a.userId, memoryKind(c.type), text, "assistant", meta));
+      await db.batch(stmts);
+    } else {
     await db
       .prepare(
         `INSERT INTO assistant_proposals (id, user_id, token_id, kind, payload, payload_hash, preview, duplicates, client_request_id, expires_at, created_at)
@@ -238,6 +279,7 @@ export async function createProposal(db: D1Database, a: Actor, tokenId: string, 
       )
       .bind(id, a.userId, tokenId, kind, JSON.stringify(input), hash, JSON.stringify(preview), JSON.stringify(duplicates), input.clientRequestId, expires, now.toISOString())
       .run();
+    }
   } catch (e) {
     // Two concurrent identical requests: the UNIQUE (token_id, client_request_id) decides.
     const again = await db.prepare(`SELECT * FROM assistant_proposals WHERE token_id = ? AND client_request_id = ?`).bind(tokenId, input.clientRequestId).first<ProposalRow>();
@@ -261,7 +303,9 @@ export function publicProposal(p: ProposalRow, now = new Date()) {
     createdAt: p.created_at,
     expiresAt: p.expires_at,
     decidedAt: p.decided_at,
-    saved: p.status === "approved",
+    saved: p.status === "approved" || p.status === "auto_saved",
+    // Who let it in: the user (in-app approval) or FitPilot's domain policy. Never conflated.
+    saveMode: p.status === "auto_saved" ? "auto_policy" : p.status === "approved" ? "user_approved" : null,
     error: p.status === "failed" ? p.error : null,
   };
 }
@@ -327,9 +371,18 @@ async function execute(db: D1Database, a: Actor, p: ProposalRow): Promise<string
   }
   if (p.kind === "context") {
     const c = proposalSchemas.context.parse(raw);
-    const kind = c.type === "preference" ? "preference" : c.type === "constraint" ? "constraint" : "note";
-    const text = c.date ? `${c.text} (${c.date})` : c.text;
-    return addMemory(db, a.userId, kind, text, "assistant");
+    if (!isStructured(c)) return addMemory(db, a.userId, memoryKind(c.type), contextText(c), "assistant");
+    // Structured context approved in-app: same window as shown on the approval screen.
+    const pv = JSON.parse(p.preview) as { startsAt: string; endsAt: string; receivedAt?: string };
+    return addMemory(db, a.userId, memoryKind(c.type), contextText(c), "assistant", {
+      startsAt: pv.startsAt,
+      expiresAt: pv.endsAt,
+      domains: c.domains,
+      approval: "user",
+      originTokenId: p.token_id,
+      proposalId: p.id,
+      receivedAt: pv.receivedAt ?? p.created_at,
+    });
   }
   if (p.kind === "meal") {
     const m = proposalSchemas.meal.parse(raw);
@@ -397,4 +450,12 @@ export async function listProposalsForToken(db: D1Database, userId: string, toke
     .bind(...(status ? [userId, tokenId, status, limit] : [userId, tokenId, limit]))
     .all<ProposalRow>();
   return results ?? [];
+}
+
+function memoryKind(t: "constraint" | "event" | "preference" | "report") {
+  return t === "preference" ? "preference" : t === "constraint" ? "constraint" : "note";
+}
+
+function contextText(c: { text: string; date?: string }) {
+  return c.date ? `${c.text} (${c.date})` : c.text;
 }
