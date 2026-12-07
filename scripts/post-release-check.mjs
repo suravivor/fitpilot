@@ -1,16 +1,15 @@
 #!/usr/bin/env node
-// FitPilot — the ONE post-release check. Read-only: HTTP GETs + one SELECT on d1_migrations.
+// FitPilot — the ONE post-release check. Read-only: HTTP requests without a session + one SELECT on d1_migrations.
 //
-//   node scripts/post-release-check.mjs --build=<new build stamp> [--old=0ed73af+release-202612061216]
+//   node scripts/post-release-check.mjs --build=<new stamp> [--old=<previous stamp>] [--url=<base>] [--rounds=9] [--wait=20] [--no-db]
 //
-// Passes only if ALL hold:
-//   • /api/health: ready, build = the new stamp (≠ old), push, connect, connectTables true,
-//     connectProbe NOT active, no misnamedPepperKeys
-//   • /welcome → 200, Connect tool without a key → 401
-//   • migrations 0011, 0012 and 0013 are applied in Production (fitpilot_db_preview = production)
-//   • product completion (0013 release): OpenAPI opens with the assistant briefing; the iPhone barcode decoder and
-//     the "opened" reporting service worker are served; new endpoints refuse anonymous calls (401);
-//     Google sign-up starts exactly when Google sign-in is configured
+// Every response carries x-fitpilot-build (next.config headers), so each check knows WHICH build answered it:
+//   • answered by the new build and wrong  → a real failure: reported at once, no retry
+//   • answered by another build (or none)  → the edge has not switched yet: retried, up to rounds × wait seconds
+// The installer runs it twice: first on the deployment's own URL (exactly this build), then on the public address.
+// Checks: health (ready, build, push, connect, probe off), /welcome, Connect 401 without a key, OpenAPI briefing +
+// version, iPhone barcode decoder, service worker "opened", push/opened + recommendations 401 without a session,
+// Google sign-up start, landing + /signup "המשך עם Google", migrations 0009–0013 applied.
 import { spawnSync } from "node:child_process";
 /** The JSON array in wrangler's output, ignoring any warning text before or after it (warnings contain "[" and "]"). */
 function jsonOut(out) {
@@ -30,10 +29,13 @@ function jsonOut(out) {
   throw new Error("no JSON in wrangler output");
 }
 
-const APP_URL = process.env.FITPILOT_SETUP_URL || "https://fitpilot.pages.dev"; // override only for offline testing
 const arg = (k, d) => (process.argv.find((a) => a.startsWith(`--${k}=`)) ?? `=${d ?? ""}`).split("=").slice(1).join("=");
+const APP_URL = (arg("url") || process.env.FITPILOT_SETUP_URL || "https://fitpilot.pages.dev").replace(/\/$/, "");
 const BUILD = arg("build");
 const OLD = arg("old", "0ed73af+release-202612061216");
+const ROUNDS = Math.max(1, Number(arg("rounds", "9")) || 9);
+const WAIT = Math.max(1, Number(arg("wait", "20")) || 20);
+const NO_DB = process.argv.includes("--no-db");
 const isWin = process.platform === "win32";
 let problems = 0;
 const check = (cond, label) => (cond ? console.log(`  ✔ ${label}`) : (problems++, console.log(`  ✖ ${label}`)));
@@ -43,72 +45,87 @@ if (!BUILD) {
   process.exit(2);
 }
 
-const get = async (path) => {
+const req = async (path, init = {}) => {
   try {
-    return await fetch(`${APP_URL}${path}`, { cache: "no-store" });
+    return await fetch(`${APP_URL}${path}${path.includes("?") ? "&" : "?"}_fpcheck=${Date.now()}`, { cache: "no-store", redirect: "manual", ...init });
   } catch {
     return null;
   }
 };
+const servedBy = (r) => r?.headers?.get("x-fitpilot-build") ?? null;
 
-console.log(`Post-release check — ${APP_URL}\n`);
-const hRes = await get("/api/health");
-let h = null;
-try {
-  h = hRes ? await hRes.json() : null;
-} catch {}
-check(!!h, "/api/health answers");
-const c = h?.config ?? {};
-check(h?.ready === true, "ready");
-check(h?.build === BUILD && h?.build !== OLD, `live build is the new one (${h?.build ?? "?"})`);
-check(c.connectProbe !== "active", `probe not active (${c.connectProbe ?? "absent"})`);
-check(c.connect === true, "connect on");
-check(c.push === true, "push on");
-check(c.connectTables === true, "connectTables ok");
-check(!c.misnamedPepperKeys, "no misnamed pepper secret");
+/** One pass over every functional check. Each result: { label, ok, served }. */
+async function pass() {
+  const out = [];
+  const add = (r, ok, label) => out.push({ label, ok: !!ok, served: servedBy(r) });
+  const hRes = await req("/api/health");
+  let h = null;
+  try { h = hRes ? await hRes.clone().json() : null; } catch {}
+  const c = h?.config ?? {};
+  add(hRes, h?.ready === true && h?.build === BUILD && h?.build !== OLD && c.connectProbe !== "active" && c.connect === true && c.push === true && c.connectTables === true && !c.misnamedPepperKeys,
+    `health: ready, build ${h?.build ?? "?"}, connect ${c.connect}, push ${c.push}, tables ${c.connectTables}, probe ${c.connectProbe ?? "absent"}`);
+  const w = await req("/welcome");
+  const wText = w?.status === 200 ? await w.text() : "";
+  add(w, w?.status === 200, `/welcome → ${w?.status ?? "no answer"}`);
+  const t = await req("/api/connect/v1/tools/get_today");
+  add(t, t?.status === 401, `Connect without a key → ${t?.status ?? "no answer"} (expected 401)`);
+  const oa = await req("/api/connect/v1/openapi");
+  let doc = null;
+  try { doc = oa?.ok ? await oa.json() : null; } catch {}
+  const ver = String(doc?.info?.["x-briefing-version"] ?? "");
+  add(oa, /^\d{4}-\d{2}-\d{2}\.\d+$/.test(ver) && String(doc?.info?.description ?? "").startsWith(`ASSISTANT BRIEFING (v${ver})`), `OpenAPI → ${oa?.status ?? "no answer"}: opens with the assistant briefing, version ${ver || "missing"}`);
+  const wasm = await req("/zxing/zxing_reader.wasm");
+  const wasmBytes = wasm?.ok ? (await wasm.arrayBuffer()).byteLength : 0;
+  add(wasm, wasmBytes > 500_000, `iPhone barcode decoder served (${wasmBytes} bytes)`);
+  const sw = await req("/sw.js");
+  add(sw, !!sw?.ok && (await sw.text()).includes("/api/push/opened"), "service worker reports opened notifications");
+  const json = { method: "POST", headers: { "content-type": "application/json" } };
+  const po = await req("/api/push/opened", { ...json, body: '{"nid":"check"}' });
+  add(po, po?.status === 401, `push/opened without a session → ${po?.status ?? "no answer"} (expected 401)`);
+  const rc = await req("/api/coach/recommendations/x", { ...json, body: '{"action":"accept"}' });
+  add(rc, rc?.status === 401, `recommendations without a session → ${rc?.status ?? "no answer"} (expected 401)`);
+  const gl = await req("/api/oauth/google/start?mode=login");
+  const gs = await req("/api/oauth/google/start?mode=signup");
+  const googleOn = !!gl && gl.status >= 300 && gl.status < 400;
+  add(gs, googleOn ? gs?.status >= 300 && gs?.status < 400 && String(gs.headers.get("location")).startsWith("https://accounts.google.com/") : gs?.status === 404, `Google sign-up ${googleOn ? "starts (redirects to Google)" : "off, as Google is not configured"}`);
+  add(w, w?.status === 200 && (googleOn ? wText.includes("landing-google") : !wText.includes("landing-google")), `landing page ${googleOn ? "offers “המשך עם Google”" : "has no Google button (not configured)"}`);
+  const su = await req("/signup");
+  add(su, su?.status === 200 && (!googleOn || (await su.text()).includes("המשך עם Google")), `/signup → ${su?.status ?? "no answer"}${googleOn ? " with “המשך עם Google”" : ""}`);
+  return out;
+}
 
-const w = await get("/welcome");
-check(w?.status === 200, `/welcome → ${w?.status ?? "no answer"}`);
-const t = await get("/api/connect/v1/tools/get_today");
-check(t?.status === 401, `Connect without a key → ${t?.status ?? "no answer"} (expected 401)`);
+console.log(`Post-release check — ${APP_URL} (expecting build ${BUILD})\n`);
+let results = [];
+for (let round = 1; round <= ROUNDS; round++) {
+  results = await pass();
+  const realFail = results.filter((r) => !r.ok && r.served === BUILD);
+  const stale = results.filter((r) => r.served !== BUILD);
+  if (realFail.length || !stale.length) break; // a real failure is final; all answered by the new build = done
+  if (round < ROUNDS) {
+    console.log(`  … ${stale.length} answer(s) still from ${[...new Set(stale.map((r) => r.served ?? "an older build"))].join(", ")} — the edge is switching; retry ${round + 1}/${ROUNDS} in ${WAIT}s`);
+    await new Promise((r) => setTimeout(r, WAIT * 1000));
+  }
+}
+for (const r of results) {
+  if (r.served !== BUILD) check(false, `${r.label} — answered by ${r.served ?? "an older build (no build header)"}, not ${BUILD}`);
+  else check(r.ok, r.label);
+}
 
-// ── product completion (read-only, no session) ──
-const oa = await get("/api/connect/v1/openapi");
-let doc = null;
-try { doc = oa ? await oa.json() : null; } catch {}
-check(String(doc?.info?.description ?? "").startsWith("ASSISTANT BRIEFING") && !!doc?.info?.["x-briefing-version"], `OpenAPI opens with the assistant briefing (v${doc?.info?.["x-briefing-version"] ?? "?"})`);
-const wasm = await get("/zxing/zxing_reader.wasm");
-const wasmBytes = wasm?.ok ? (await wasm.arrayBuffer()).byteLength : 0;
-check(wasmBytes > 500_000, `iPhone barcode decoder served (${wasmBytes} bytes)`);
-const sw = await get("/sw.js");
-check(!!sw?.ok && (await sw.text()).includes("/api/push/opened"), "service worker reports opened notifications");
-const po = await fetch(`${APP_URL}/api/push/opened`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).catch(() => null);
-check(po?.status === 401, `push/opened without a session → ${po?.status ?? "no answer"} (expected 401)`);
-const rc = await fetch(`${APP_URL}/api/coach/recommendations/x`, { method: "POST", headers: { "content-type": "application/json" }, body: '{"action":"accept"}' }).catch(() => null);
-check(rc?.status === 401, `recommendations without a session → ${rc?.status ?? "no answer"} (expected 401)`);
-const gl = await fetch(`${APP_URL}/api/oauth/google/start?mode=login`, { redirect: "manual" }).catch(() => null);
-const gs = await fetch(`${APP_URL}/api/oauth/google/start?mode=signup`, { redirect: "manual" }).catch(() => null);
-const googleOn = !!gl && gl.status >= 300 && gl.status < 400;
-check(googleOn ? gs?.status >= 300 && gs?.status < 400 && String(gs.headers.get("location")).startsWith("https://accounts.google.com/") : gs?.status === 404, `Google sign-up ${googleOn ? "starts (redirects to Google)" : "off, as Google is not configured"}`);
-const wl = await get("/welcome");
-const wlText = wl?.ok ? await wl.text() : "";
-check(wl?.status === 200 && (googleOn ? wlText.includes("landing-google") : !wlText.includes("landing-google")), `landing page ${googleOn ? "offers “המשך עם Google”" : "has no Google button (not configured)"}`);
-const su = await get("/signup");
-check(su?.status === 200 && (!googleOn || (await su.text()).includes("המשך עם Google")), `/signup → ${su?.status ?? "no answer"}${googleOn ? " with “המשך עם Google”" : ""}`);
-
-const q = spawnSync("npx", ["--yes", "wrangler@4.170.0", "d1", "execute", "fitpilot_db_preview", "--remote", "--json", "--command", isWin ? '"SELECT name FROM d1_migrations ORDER BY id"' : "SELECT name FROM d1_migrations ORDER BY id"], {
-  encoding: "utf8",
-  shell: isWin,
-  env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" },
-});
-let applied = [];
-try {
-  applied = jsonOut(q.stdout).flatMap((r) => (r.results ?? []).map((x) => x.name));
-} catch {}
-check(applied.includes("0011_life_coach.sql"), "migration 0011_life_coach.sql applied");
-check(applied.includes("0012_accounts_foods.sql"), "migration 0012_accounts_foods.sql applied");
-check(applied.includes("0013_product_completion.sql"), "migration 0013_product_completion.sql applied");
-check(applied.includes("0009_nutrition_quality.sql") && applied.includes("0010_site_content.sql"), "0009 and 0010 still applied");
+if (!NO_DB) {
+  const q = spawnSync("npx", ["--yes", "wrangler@4.170.0", "d1", "execute", "fitpilot_db_preview", "--remote", "--json", "--command", isWin ? '"SELECT name FROM d1_migrations ORDER BY id"' : "SELECT name FROM d1_migrations ORDER BY id"], {
+    encoding: "utf8",
+    shell: isWin,
+    env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" },
+  });
+  let applied = [];
+  try {
+    applied = jsonOut(q.stdout).flatMap((r) => (r.results ?? []).map((x) => x.name));
+  } catch {}
+  check(applied.includes("0011_life_coach.sql"), "migration 0011_life_coach.sql applied");
+  check(applied.includes("0012_accounts_foods.sql"), "migration 0012_accounts_foods.sql applied");
+  check(applied.includes("0013_product_completion.sql"), "migration 0013_product_completion.sql applied");
+  check(applied.includes("0009_nutrition_quality.sql") && applied.includes("0010_site_content.sql"), "0009 and 0010 still applied");
+}
 
 console.log(problems ? `\n✖ ${problems} check(s) failed.` : "\n✔ Release verified.");
 process.exit(problems ? 1 : 0);

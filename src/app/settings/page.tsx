@@ -16,12 +16,13 @@ export default async function SettingsPage({ searchParams }: { searchParams?: { 
   const viewer = await requirePageViewer();
   const lang = viewer.locale;
   const db = getDb();
-  const [settings, target, memory, notifications, pw] = await Promise.all([
+  const [settings, target, memory, notifications, pw, ident] = await Promise.all([
     getOrCreateSettings(db, viewer.userId),
     getActiveNutritionTarget(db, viewer.userId),
     listMemory(db, viewer.userId),
     listNotifications(db, viewer.userId, 10),
     db.prepare(`SELECT length(password_hash) AS n FROM users WHERE id = ?`).bind(viewer.userId).first<{ n: number }>(),
+    db.prepare(`SELECT provider FROM auth_identities WHERE user_id = ? ORDER BY provider = 'google' DESC, created_at LIMIT 1`).bind(viewer.userId).first<{ provider: "google" | "apple" }>(),
   ]);
   return (
     <AppShell lang={lang} active={null}>
@@ -53,6 +54,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: { 
         notifications={notifications as Array<{ id: string; title: string; status: string; created_at: string }>}
         pushConfigured={!!getVar("VAPID_PUBLIC_KEY") && !!getVar("VAPID_PRIVATE_KEY")}
         hasPassword={(pw?.n ?? 0) > 10}
+        reauthProvider={ident?.provider ?? null}
       />
     </AppShell>
   );

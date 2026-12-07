@@ -1,4 +1,5 @@
-// GET /api/oauth/{google|apple}/start?mode=link|login|signup
+// GET /api/oauth/{google|apple}/start?mode=link|login|signup|reauth
+// reauth: a signed-in user proves again, with the linked provider, before deleting an account without a password.
 // link: only for a signed-in user (from Settings). login / signup: from the sign-in and sign-up pages
 // ("המשך עם Google"). signup only changes where an error is shown; account rules are in lib/oauth/flow.ts.
 import { NextResponse } from "next/server";
@@ -15,9 +16,9 @@ export async function GET(req: Request, { params }: { params: { provider: string
   if (!cfg) return NextResponse.json({ error: "NOT_CONFIGURED" }, { status: 404 });
   const url = new URL(req.url);
   const m = url.searchParams.get("mode");
-  const mode = m === "link" ? "link" : m === "signup" && canSignup(p) ? "signup" : "login";
+  const mode = m === "link" ? "link" : m === "reauth" ? "reauth" : m === "signup" && canSignup(p) ? "signup" : "login";
   const userId = await getUserId();
-  if (mode === "link" && !userId) return NextResponse.redirect(new URL("/login?next=/settings", url.origin));
+  if ((mode === "link" || mode === "reauth") && !userId) return NextResponse.redirect(new URL("/login?next=/settings", url.origin));
   const { url: to, state } = await startFlow(getDb(), p, mode, userId, url.origin, cfg);
   const res = NextResponse.redirect(to);
   // SameSite=None: Apple returns with a cross-site POST. HttpOnly + Secure + narrow path + 10 minutes.

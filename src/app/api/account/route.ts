@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { consumeReauthTicket } from "@/lib/oauth/flow";
 import { getDb, getPhotos } from "@/lib/cf";
 import { fail, json, readJson, withViewer } from "@/lib/api";
 import { deleteAllUserPhotos } from "@/lib/repo/photos";
@@ -7,9 +8,9 @@ import { DELETE_MAX_FAILURES, isLimited, recordFailure } from "@/lib/ratelimit";
 
 export const runtime = "edge";
 
-// Password accounts confirm with the password. Accounts opened with Google have no password: they confirm by
-// typing the account's own e-mail (the session already proves who they are; this guards against a mis-tap).
-const schema = z.object({ password: z.string().max(200).optional(), email: z.string().max(254).optional(), confirm: z.literal("DELETE") });
+// Password accounts confirm with the password. Accounts without a password (opened with Google) confirm by signing
+// in again with the linked provider: a single-use re-verification ticket (10 minutes, this user only).
+const schema = z.object({ password: z.string().max(200).optional(), reauth: z.string().max(100).optional(), confirm: z.literal("DELETE") });
 
 const hasPassword = (hash: string | null | undefined) => !!hash && hash.length > 10;
 
@@ -27,7 +28,7 @@ export const DELETE = withViewer(async ({ viewer, req }) => {
     ? false
     : hasPassword(row.password_hash)
       ? !!b.password && (await verifyPassword(b.password, row.password_hash)).ok
-      : !!b.email && b.email.toLowerCase().trim() === row.email.toLowerCase();
+      : !!b.reauth && (await consumeReauthTicket(db, viewer.userId, b.reauth));
   if (!confirmed) {
     await recordFailure(db, limits);
     return fail("WRONG_PASSWORD", 403);

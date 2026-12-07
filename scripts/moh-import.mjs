@@ -133,78 +133,57 @@ export function buildMohFromTable(table, { release = null, units = new Map() } =
 export const buildMohImport = (text, opts) => buildMohFromTable(csvTable(text), opts);
 
 // ── Recipes ("מתכונים" / composition of dishes) ──────────────────────────────────────────────────────
-// The recipe table's layout is recognised by column NAMES only; anything ambiguous stops the import with the
-// columns listed (nothing is guessed). Every ingredient code must be a Tzameret food FitPilot already has —
-// if fewer than 90% are, the table is not what we think it is and nothing is imported.
-const RCOLS = {
-  recipe: [/^(mmitzrach|smlmitzrach_matkon|sml_?matkon|kod_?matkon|recipe(_code|_id)?|matkon(_code)?)$/],
-  ingredient: [/^(smlmitzrach_rechiv|sml_?rechiv|kod_?rechiv|rechiv(_code)?|ingredient(_code|_id)?|mitzrach_rechiv|smlmitzrach)$/],
-  grams: [/^(mishkal|kamut|grams?|weight|mishkal_gr|kamut_gr|amount_g)$/],
-  share: [/^(achuz|ahuz|percent(age)?|share)$/],
-  recipeName: [/^(shmmatkon|shm_?matkon|recipe_name|shmmitzrach)$/],
-  ingredientName: [/^(shmrechiv|shm_?rechiv|ingredient_name)$/],
-};
-export function recipeColumns(header) {
-  const col = {};
-  for (const [k, res] of Object.entries(RCOLS)) {
-    const hits = header.map((h, i) => (res.some((re) => re.test(h)) ? i : -1)).filter((i) => i >= 0);
-    col[k] = hits.length === 1 ? hits[0] : hits.length > 1 ? -2 : -1; // -2 = ambiguous
+// No column is ever recognised by guessing. The import runs only from an explicit mapping written against the
+// real structure (scripts/moh-recipes-inspect.mjs → data/moh-recipes-mapping.json), naming the exact columns:
+//   { "resourceId": "…", "columns": { "recipe": "<exact>", "ingredient": "<exact>", "grams": "<exact>" | "share": "<exact>",
+//     "recipeName"?: "<exact>", "ingredientName"?: "<exact>" }, "sharePercent"?: true }
+// All or nothing: a missing column, any invalid row, or any ingredient that is not a Tzameret food in FitPilot
+// refuses the WHOLE import (with the reasons) — never a partial import.
+export function buildRecipesFromMapping(table, mapping, knownCodes) {
+  const fail = (error) => ({ statements: [], recipes: 0, ingredients: 0, error });
+  const cols = mapping?.columns ?? {};
+  const need = ["recipe", "ingredient"];
+  for (const k of need) if (!cols[k]) return fail(`mapping has no "${k}" column`);
+  if (!!cols.grams === !!cols.share) return fail('mapping must name exactly one of "grams" or "share"');
+  if (cols.recipe === cols.ingredient) return fail("recipe and ingredient must be different columns");
+  const idx = {};
+  for (const [k, name] of Object.entries(cols)) {
+    if (!name) continue;
+    const i = table.header.indexOf(name);
+    if (i < 0) return fail(`column "${name}" (${k}) is not in the table (columns: ${table.header.join(", ")})`);
+    idx[k] = i;
   }
-  // The recipe and ingredient codes must be two different, unambiguous columns; and grams or a percentage.
-  if (col.ingredient >= 0 && col.recipe === col.ingredient) col.recipe = -2;
-  const problems = ["recipe", "ingredient"].filter((k) => col[k] < 0).map((k) => `${k} column ${col[k] === -2 ? "ambiguous" : "not found"}`);
-  if (col.grams < 0 && col.share < 0) problems.push("no grams or percentage column");
-  return { col, problems };
-}
-
-/**
- * Recipe table → SQL (INSERT OR IGNORE only). knownCodes: Tzameret food codes already in FitPilot (moh_<code>).
- * Returns { error } without statements when the layout is not recognised or the codes don't match foods.
- */
-export function buildRecipesFromTable(table, knownCodes) {
-  const { col, problems } = recipeColumns(table.header);
-  if (problems.length) return { statements: [], recipes: 0, ingredients: 0, error: `recipes table not recognised: ${problems.join("; ")} (columns: ${table.header.join(", ")})` };
   const groups = new Map();
-  let bad = 0;
-  for (const r of table.rows) {
-    const rc = String(r[col.recipe] ?? "").trim();
-    const ic = String(r[col.ingredient] ?? "").trim();
-    const g = col.grams >= 0 ? num(r[col.grams]) : null;
-    let sh = col.share >= 0 ? num(r[col.share]) : null;
-    if (sh != null && sh > 1) sh = sh / 100;
-    if (!/^[\w-]{1,20}$/.test(rc) || !/^[\w-]{1,20}$/.test(ic) || rc === ic || (g == null && sh == null) || (g != null && (g <= 0 || g > 20000)) || (sh != null && (sh <= 0 || sh > 1))) { bad++; continue; }
-    const list = groups.get(rc) ?? { name: col.recipeName >= 0 ? String(r[col.recipeName] ?? "").trim() || null : null, items: [] };
-    if (list.items.length < 60) list.items.push({ ic, g, sh, name: col.ingredientName >= 0 ? String(r[col.ingredientName] ?? "").trim() || null : null });
+  const badRows = [];
+  for (let n = 0; n < table.rows.length; n++) {
+    const r = table.rows[n];
+    const rc = String(r[idx.recipe] ?? "").trim();
+    const ic = String(r[idx.ingredient] ?? "").trim();
+    const g = idx.grams !== undefined ? num(r[idx.grams]) : null;
+    let sh = idx.share !== undefined ? num(r[idx.share]) : null;
+    if (sh != null && mapping.sharePercent) sh = sh / 100;
+    const ok = /^[\w-]{1,20}$/.test(rc) && /^[\w-]{1,20}$/.test(ic) && rc !== ic && (idx.grams !== undefined ? g != null && g > 0 && g <= 20000 : sh != null && sh > 0 && sh <= 1);
+    if (!ok) { badRows.push(n + 1); continue; }
+    const list = groups.get(rc) ?? { name: idx.recipeName !== undefined ? String(r[idx.recipeName] ?? "").trim() || null : null, items: [] };
+    list.items.push({ ic, g, sh, name: idx.ingredientName !== undefined ? String(r[idx.ingredientName] ?? "").trim() || null : null });
     groups.set(rc, list);
   }
-  const allIng = [...groups.values()].flatMap((x) => x.items.map((i) => i.ic));
-  const matched = allIng.filter((c) => knownCodes.has(c)).length;
-  const matchRate = allIng.length ? matched / allIng.length : 0;
-  if (!groups.size) return { statements: [], recipes: 0, ingredients: 0, error: `no usable recipe rows (${bad} rows rejected)` };
-  if (matchRate < 0.9) return { statements: [], recipes: 0, ingredients: 0, error: `only ${Math.round(matchRate * 100)}% of ingredient codes are Tzameret foods in FitPilot (need 90%): not imported` };
+  if (badRows.length) return fail(`${badRows.length} invalid row(s) (e.g. rows ${badRows.slice(0, 10).join(", ")}): nothing imported`);
+  if (!groups.size) return fail("no recipe rows: nothing imported");
+  const unknown = [...new Set([...groups.values()].flatMap((x) => x.items.map((i) => i.ic)).filter((c) => !knownCodes.has(c)))];
+  if (unknown.length) return fail(`${unknown.length} ingredient code(s) are not Tzameret foods in FitPilot (e.g. ${unknown.slice(0, 10).join(", ")}): nothing imported`);
+  const tooLong = [...groups].filter(([, x]) => x.items.length > 80).map(([k]) => k);
+  if (tooLong.length) return fail(`recipes with more than 80 ingredients (${tooLong.slice(0, 5).join(", ")}): nothing imported`);
   const statements = [];
   let ingredients = 0;
   for (const [rc, x] of groups) {
     const id = `mohr_${rc}`;
-    const total = x.items.every((i) => i.g != null) ? x.items.reduce((a, i) => a + i.g, 0) : null;
+    const total = x.items.every((i) => i.g != null) ? Math.round(x.items.reduce((a, i) => a + i.g, 0) * 10) / 10 : null;
     statements.push(`INSERT OR IGNORE INTO food_recipes (id, source, source_ref, food_item_id, name, total_g) VALUES (${[id, "MOH", rc].map(sql).join(", ")}, ${knownCodes.has(rc) ? sql(`moh_${rc}`) : "NULL"}, ${sql(x.name)}, ${sql(total)});`);
     x.items.forEach((i, pos) => {
       ingredients++;
-      statements.push(`INSERT OR IGNORE INTO food_recipe_ingredients (recipe_id, position, ingredient_food_id, source_ingredient_ref, name, grams, share) VALUES (${sql(id)}, ${pos}, ${knownCodes.has(i.ic) ? sql(`moh_${i.ic}`) : "NULL"}, ${sql(i.ic)}, ${sql(i.name)}, ${sql(i.g)}, ${i.sh == null ? "NULL" : String(Math.round(i.sh * 10000) / 10000)});`);
+      statements.push(`INSERT OR IGNORE INTO food_recipe_ingredients (recipe_id, position, ingredient_food_id, source_ingredient_ref, name, grams, share) VALUES (${sql(id)}, ${pos}, ${sql(`moh_${i.ic}`)}, ${sql(i.ic)}, ${sql(i.name)}, ${sql(i.g)}, ${i.sh == null ? "NULL" : String(Math.round(i.sh * 10000) / 10000)});`);
     });
   }
-  return { statements, recipes: groups.size, ingredients, rejectedRows: bad, matchRate: Math.round(matchRate * 1000) / 10, error: null };
-}
-
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const arg = (k, d) => (process.argv.find((a) => a.startsWith(`--${k}=`)) ?? `=${d ?? ""}`).split("=").slice(1).join("=");
-  const csv = arg("csv");
-  if (!csv) { console.error("usage: --csv=moh_mitzrachim.csv --out=moh-foods.sql"); process.exit(2); }
-  const uf = arg("units"), fuf = arg("food-units");
-  const units = uf && fuf ? parseMohUnits(decodeHebrew(readFileSync(uf)), decodeHebrew(readFileSync(fuf))) : { map: new Map(), error: "unit files not downloaded" };
-  const r = buildMohImport(decodeHebrew(readFileSync(csv)), { release: arg("release") || null, units: units.map });
-  if (r.error) { console.error(`MOH import: ${r.error}`); process.exit(1); }
-  writeFileSync(arg("out", "moh-foods.sql"), r.sql);
-  console.log(`MOH import: ${r.imported} foods, ${r.skipped} skipped; units: ${units.error ? `none (${units.error})` : `${r.withUnits} foods with household units`}`);
-  if (r.imported < Number(arg("min", "1000"))) { console.error("Fewer foods than expected — not importing."); process.exit(1); }
+  return { statements, recipes: groups.size, ingredients, linked: [...groups.keys()].filter((k) => knownCodes.has(k)).length, error: null };
 }

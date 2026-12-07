@@ -54,6 +54,7 @@ export default function SettingsPanel({
   notifications,
   pushConfigured,
   hasPassword = true,
+  reauthProvider = null,
 }: {
   lang: Lang;
   name: string;
@@ -65,6 +66,8 @@ export default function SettingsPanel({
   pushConfigured: boolean;
   /** false for accounts opened with Google: deletion is confirmed by typing the e-mail instead. */
   hasPassword?: boolean;
+  /** Accounts without a password confirm deletion by signing in again with this linked provider. */
+  reauthProvider?: "google" | "apple" | null;
 }) {
   const router = useRouter();
   const [s, setS] = useState(settings);
@@ -91,6 +94,21 @@ export default function SettingsPanel({
   const [t, setT] = useState(target ?? { calories: 2000, protein: 140, carbs: 200, fat: 65 });
   const [del, setDel] = useState(false);
   const [pw, setPw] = useState("");
+  // Re-verification ticket returned by /api/oauth/{provider}/callback as #reauth=… (never sent to the server in a URL).
+  const [reauth, setReauth] = useState<string | null>(null);
+  useEffect(() => {
+    const h = new URLSearchParams(window.location.hash.slice(1)).get("reauth");
+    const err = new URLSearchParams(window.location.search).get("reauth");
+    if (h) {
+      setReauth(h);
+      setDel(true);
+      history.replaceState(null, "", window.location.pathname);
+    } else if (err) {
+      setDel(true);
+      toast(err === "reauth_mismatch" ? L(lang, "זה לא חשבון ה-Google שמחובר לחשבון הזה.", "That's not the Google account linked to this account.") : L(lang, "האימות לא הושלם. נסה שוב.", "Verification didn't complete. Try again."), "error");
+      history.replaceState(null, "", window.location.pathname);
+    }
+  }, [lang]);
 
   useEffect(() => {
     (async () => {
@@ -403,25 +421,55 @@ export default function SettingsPanel({
       <Sheet open={del} onClose={() => setDel(false)} title={L(lang, "מחיקת חשבון", "Delete account")} closeLabel={L(lang, "סגירה", "Close")}>
         <p className="text-sm leading-relaxed">{L(lang, "כל הנתונים יימחקו לצמיתות: ארוחות, תמונות, אימונים, שקילות והשיחות עם המאמן. אי אפשר לשחזר.", "Everything is permanently deleted: meals, photos, workouts, weigh-ins and coach chats. This can't be undone.")}</p>
         {hasPassword ? (
-          <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder={L(lang, "הסיסמה שלך לאישור", "Your password to confirm")} className="mt-4 h-12 w-full rounded-[14px] border border-line bg-paper px-3" />
+          <>
+            <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder={L(lang, "הסיסמה שלך לאישור", "Your password to confirm")} className="mt-4 h-12 w-full rounded-[14px] border border-line bg-paper px-3" />
+            <Button
+              variant="danger"
+              size="lg"
+              className="mt-4 w-full"
+              disabled={!pw}
+              onClick={async () => {
+                const r = await fetch("/api/account", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: pw, confirm: "DELETE" }) });
+                if (r.status === 403) return toast(L(lang, "סיסמה שגויה", "Wrong password"), "error");
+                if (r.status === 429) return toast(L(lang, "יותר מדי ניסיונות. נסה שוב בעוד 15 דקות.", "Too many attempts. Try again in 15 minutes."), "error");
+                if (!r.ok) return toast(L(lang, "המחיקה נכשלה", "Delete failed"), "error");
+                await signOut({ callbackUrl: "/signup" });
+              }}
+            >
+              {L(lang, "מחיקה לצמיתות", "Delete permanently")}
+            </Button>
+          </>
+        ) : reauth ? (
+          <>
+            <p className="mt-4 rounded-[12px] bg-sage-soft p-3 text-sm font-semibold text-sage" data-testid="reauth-ok">{L(lang, "אומת מחדש מול Google ✓", "Verified again with Google ✓")}</p>
+            <Button
+              variant="danger"
+              size="lg"
+              className="mt-4 w-full"
+              onClick={async () => {
+                const r = await fetch("/api/account", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ reauth, confirm: "DELETE" }) });
+                if (r.status === 403) {
+                  setReauth(null);
+                  return toast(L(lang, "האימות פג תוקף. אמת שוב עם Google.", "Verification expired. Verify with Google again."), "error");
+                }
+                if (r.status === 429) return toast(L(lang, "יותר מדי ניסיונות. נסה שוב בעוד 15 דקות.", "Too many attempts. Try again in 15 minutes."), "error");
+                if (!r.ok) return toast(L(lang, "המחיקה נכשלה", "Delete failed"), "error");
+                await signOut({ callbackUrl: "/signup" });
+              }}
+            >
+              {L(lang, "מחיקה לצמיתות", "Delete permanently")}
+            </Button>
+          </>
+        ) : reauthProvider ? (
+          <>
+            <p className="mt-4 text-sm text-muted">{L(lang, "לחשבון שלך אין סיסמה. כדי לאשר שזה באמת את/ה, תתבקש/י להתחבר שוב עם Google, ואז לאשר את המחיקה.", "Your account has no password. To confirm it's you, sign in again with Google, then confirm.")}</p>
+            <a href={`/api/oauth/${reauthProvider}/start?mode=reauth`} data-testid="reauth-start" className="mt-4 flex h-12 w-full items-center justify-center rounded-[14px] border border-line bg-paper font-semibold">
+              {reauthProvider === "google" ? L(lang, "אימות מחדש עם Google", "Verify again with Google") : L(lang, "אימות מחדש עם Apple", "Verify again with Apple")}
+            </a>
+          </>
         ) : (
-          <input type="email" dir="ltr" value={pw} onChange={(e) => setPw(e.target.value)} placeholder={L(lang, "הקלד/י את כתובת האימייל של החשבון לאישור", "Type the account e-mail to confirm")} className="mt-4 h-12 w-full rounded-[14px] border border-line bg-paper px-3" />
+          <p className="mt-4 text-sm text-muted">{L(lang, "לא נמצאה דרך לאמת את החשבון. פנה/י לתמיכה.", "No way to verify this account. Contact support.")}</p>
         )}
-        <Button
-          variant="danger"
-          size="lg"
-          className="mt-4 w-full"
-          disabled={!pw}
-          onClick={async () => {
-            const r = await fetch("/api/account", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify(hasPassword ? { password: pw, confirm: "DELETE" } : { email: pw, confirm: "DELETE" }) });
-            if (r.status === 403) return toast(hasPassword ? L(lang, "סיסמה שגויה", "Wrong password") : L(lang, "האימייל לא תואם לחשבון", "E-mail doesn't match the account"), "error");
-            if (r.status === 429) return toast(L(lang, "יותר מדי ניסיונות. נסה שוב בעוד 15 דקות.", "Too many attempts. Try again in 15 minutes."), "error");
-            if (!r.ok) return toast(L(lang, "המחיקה נכשלה", "Delete failed"), "error");
-            await signOut({ callbackUrl: "/signup" });
-          }}
-        >
-          {L(lang, "מחיקה לצמיתות", "Delete permanently")}
-        </Button>
       </Sheet>
     </div>
   );

@@ -22,7 +22,7 @@ import { getVar } from "@/lib/cf";
 import { randomToken, sha256b64url, signEs256, verifyIdToken, type IdClaims, type Jwks } from "./jwt";
 
 export type Provider = "google" | "apple";
-export type Mode = "link" | "login" | "signup";
+export type Mode = "link" | "login" | "signup" | "reauth";
 export const PROVIDERS: Provider[] = ["google", "apple"];
 export const STATE_TTL_SEC = 600;
 export const TICKET_TTL_SEC = 120;
@@ -104,20 +104,22 @@ export async function startFlow(
   origin: string,
   cfg: ProviderConfig
 ): Promise<{ url: string; state: string }> {
-  if (mode === "link" && !userId) throw new Error("link requires a signed-in user");
+  if ((mode === "link" || mode === "reauth") && !userId) throw new Error(`${mode} requires a signed-in user`);
   const state = randomToken();
   const verifier = randomToken(48);
   const nonce = randomToken();
   await db.prepare(`DELETE FROM oauth_states WHERE created_at < datetime('now', '-1 hour')`).run();
   await db
     .prepare(`INSERT INTO oauth_states (state, provider, mode, user_id, verifier, nonce) VALUES (?, ?, ?, ?, ?, ?)`)
-    .bind(state, p, mode, mode === "link" ? userId : null, verifier, nonce)
+    .bind(state, p, mode, mode === "link" || mode === "reauth" ? userId : null, verifier, nonce)
     .run();
   const d = DEFS[p];
   const q = new URLSearchParams({ client_id: cfg.clientId, redirect_uri: redirectUri(origin, p), response_type: "code", scope: d.scope, state, nonce });
   if (d.pkce) { q.set("code_challenge", await sha256b64url(verifier)); q.set("code_challenge_method", "S256"); }
   if (d.formPost) q.set("response_mode", "form_post");
   if (p === "google") q.set("prompt", "select_account");
+  // Re-verification before deleting an account: ask Google for a fresh sign-in (auth_time is then checked).
+  if (mode === "reauth") q.set("max_age", "0");
   return { url: `${d.authUrl}?${q}`, state };
 }
 
@@ -125,7 +127,8 @@ export async function startFlow(
 export type CallbackResult =
   | { kind: "linked"; provider: Provider }
   | { kind: "login"; provider: Provider; ticket: string; created: boolean }
-  | { kind: "error"; mode: Mode | null; code: "state" | "expired" | "provider" | "token" | "not_linked" | "signup_unavailable" | "linked_elsewhere" | "session_mismatch" };
+  | { kind: "reauth"; provider: Provider; ticket: string }
+  | { kind: "error"; mode: Mode | null; code: "state" | "expired" | "provider" | "token" | "not_linked" | "signup_unavailable" | "linked_elsewhere" | "session_mismatch" | "reauth_mismatch" | "reauth_stale" };
 
 export async function handleCallback(
   db: D1Database,
@@ -146,6 +149,8 @@ export async function handleCallback(
   if (input.providerError || !input.code) return { kind: "error", mode, code: "provider" };
   // A link that started as user A must not finish in a browser signed in as user B.
   if (mode === "link" && input.sessionUserId && input.sessionUserId !== row.user_id) return { kind: "error", mode, code: "session_mismatch" };
+  // Re-verification must finish in the same signed-in session that asked for it.
+  if (mode === "reauth" && (!input.sessionUserId || input.sessionUserId !== row.user_id)) return { kind: "error", mode, code: "session_mismatch" };
 
   // 2. Exchange the code and verify the ID token.
   let claims: IdClaims;
@@ -167,6 +172,15 @@ export async function handleCallback(
   const email = typeof claims.email === "string" ? claims.email.slice(0, 254) : null;
   const isPrivate = claims.is_private_email === true || claims.is_private_email === "true" || (email?.endsWith("@privaterelay.appleid.com") ?? false);
   const existing = await db.prepare(`SELECT id, user_id FROM auth_identities WHERE provider = ? AND subject = ?`).bind(p, claims.sub).first<{ id: string; user_id: string }>();
+
+  // 3r. Re-verification (before deleting an account without a password): the Google identity must be one that is
+  // linked to THIS account. If Google reports when the user signed in (auth_time), it must be recent (10 min).
+  if (mode === "reauth") {
+    if (!existing || existing.user_id !== row.user_id) return { kind: "error", mode, code: "reauth_mismatch" };
+    const at = Number(claims.auth_time);
+    if (Number.isFinite(at) && at > 0 && Date.now() / 1000 - at > REAUTH_MAX_AGE_SEC) return { kind: "error", mode, code: "reauth_stale" };
+    return { kind: "reauth", provider: p, ticket: await issueTicket(db, row.user_id!, p, "reauth") };
+  }
 
   // 3a. Link to the signed-in account that started the flow.
   if (mode === "link") {
@@ -223,11 +237,31 @@ export async function createFromIdentity(
 }
 
 // ───────────────────────── tickets (callback → NextAuth session)
-export async function issueTicket(db: D1Database, userId: string, p: Provider): Promise<string> {
+/**
+ * One-time tickets. purpose "login" (provider = 'google' | 'apple') becomes a session; purpose "reauth"
+ * (provider = 'google:reauth') only authorises deleting that same account. Neither can be used as the other.
+ */
+export async function issueTicket(db: D1Database, userId: string, p: Provider, purpose: "login" | "reauth" = "login"): Promise<string> {
   const ticket = randomToken();
   await db.prepare(`DELETE FROM oauth_tickets WHERE created_at < datetime('now', '-1 hour')`).run();
-  await db.prepare(`INSERT INTO oauth_tickets (ticket_hash, user_id, provider) VALUES (?, ?, ?)`).bind(await sha256b64url(ticket), userId, p).run();
+  await db.prepare(`INSERT INTO oauth_tickets (ticket_hash, user_id, provider) VALUES (?, ?, ?)`).bind(await sha256b64url(ticket), userId, purpose === "reauth" ? `${p}:reauth` : p).run();
   return ticket;
+}
+
+export const REAUTH_MAX_AGE_SEC = 600;
+
+/** A re-verification ticket of this user: single use, 10 minutes. */
+export async function consumeReauthTicket(db: D1Database, userId: string, ticket: string): Promise<boolean> {
+  if (!ticket || ticket.length > 100) return false;
+  const row = await db
+    .prepare(
+      `UPDATE oauth_tickets SET used_at = datetime('now')
+       WHERE ticket_hash = ? AND user_id = ? AND provider LIKE '%:reauth' AND used_at IS NULL AND created_at >= datetime('now', '-${REAUTH_MAX_AGE_SEC} seconds')
+       RETURNING user_id`
+    )
+    .bind(await sha256b64url(ticket), userId)
+    .first<{ user_id: string }>();
+  return !!row;
 }
 
 /** Single use, 2 minutes. Returns the user id or null. */
@@ -236,7 +270,7 @@ export async function consumeTicket(db: D1Database, ticket: string): Promise<str
   const row = await db
     .prepare(
       `UPDATE oauth_tickets SET used_at = datetime('now')
-       WHERE ticket_hash = ? AND used_at IS NULL AND created_at >= datetime('now', '-${TICKET_TTL_SEC} seconds')
+       WHERE ticket_hash = ? AND provider IN ('google','apple') AND used_at IS NULL AND created_at >= datetime('now', '-${TICKET_TTL_SEC} seconds')
        RETURNING user_id`
     )
     .bind(await sha256b64url(ticket))

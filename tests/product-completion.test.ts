@@ -236,27 +236,29 @@ describe("branded products (barcode)", () => {
   });
 });
 
-describe("Ministry of Health recipes", () => {
+describe("Ministry of Health recipes — only from an exact mapping, all or nothing", () => {
   // @ts-ignore — plain .mjs script
   const load = () => import("../scripts/moh-import.mjs");
   const known = new Set(["2001", "2002", "2003", "3001"]);
+  // Hebrew column names, as the real table may have them — mapped by their exact names, never recognised by guessing.
+  const header = ["_id", "קוד מתכון", "קוד רכיב", "משקל בגרמים", "שם רכיב"];
+  const mapping = { resourceId: "r1", columns: { recipe: "קוד מתכון", ingredient: "קוד רכיב", grams: "משקל בגרמים", ingredientName: "שם רכיב" } };
+  const rows = [
+    { _id: 1, "קוד מתכון": 3001, "קוד רכיב": 2001, "משקל בגרמים": 100, "שם רכיב": "ביצה" },
+    { _id: 2, "קוד מתכון": 3001, "קוד רכיב": 2002, "משקל בגרמים": 200, "שם רכיב": "רסק" },
+    { _id: 3, "קוד מתכון": 3001, "קוד רכיב": 2003, "משקל בגרמים": 15, "שם רכיב": "שמן" },
+  ];
 
-  it("imports a recognised recipe table (only added rows) and shows the composition of the dish", async () => {
-    const { buildRecipesFromTable, recordsTable } = await load();
+  it("imports by the exact (Hebrew) column names and shows the composition of the dish", async () => {
+    const { buildRecipesFromMapping, recordsTable } = await load();
     await db.prepare(`INSERT INTO food_items (id, name, calories_per_100, protein_per_100, carbs_per_100, fat_per_100, source, verified, source_ref) VALUES
       ('moh_3001','שקשוקה ביתית',110,6,5,8,'MOH',1,'3001'), ('moh_2001','ביצה',143,12.6,0.7,9.5,'MOH',1,'2001'), ('moh_2002','רסק עגבניות',80,4,15,0.5,'MOH',1,'2002'), ('moh_2003','שמן זית',884,0,0,100,'MOH',1,'2003')`).run();
-    const t = recordsTable(["_id", "mmitzrach", "smlmitzrach_rechiv", "mishkal"], [
-      { _id: 1, mmitzrach: 3001, smlmitzrach_rechiv: 2001, mishkal: 100 },
-      { _id: 2, mmitzrach: 3001, smlmitzrach_rechiv: 2002, mishkal: 200 },
-      { _id: 3, mmitzrach: 3001, smlmitzrach_rechiv: 2003, mishkal: 15 },
-      { _id: 4, mmitzrach: 3001, smlmitzrach_rechiv: 2003, mishkal: -5 }, // impossible → rejected
-    ]);
-    const r = buildRecipesFromTable(t, known);
+    const r = buildRecipesFromMapping(recordsTable(header, rows), mapping, known);
     expect(r.error).toBeNull();
-    expect(r).toMatchObject({ recipes: 1, ingredients: 3, rejectedRows: 1, matchRate: 100 });
-    expect(r.statements.every((s: string) => s.startsWith("INSERT OR IGNORE"))).toBe(true);
-    for (const s of r.statements) await db.prepare(s).run();
-    for (const s of r.statements) await db.prepare(s).run(); // a re-run adds nothing
+    expect(r).toMatchObject({ recipes: 1, ingredients: 3, linked: 1 });
+    expect(r.statements.every((x: string) => x.startsWith("INSERT OR IGNORE"))).toBe(true);
+    for (const x of r.statements) await db.prepare(x).run();
+    for (const x of r.statements) await db.prepare(x).run(); // a re-run adds nothing
     expect((await db.prepare(`SELECT COUNT(*) AS n FROM food_recipe_ingredients`).first<{ n: number }>())!.n).toBe(3);
     const { recipeForFood } = await import("@/lib/repo/foods");
     const v = await recipeForFood(db, "moh_3001");
@@ -264,22 +266,47 @@ describe("Ministry of Health recipes", () => {
     expect(v?.ingredients.map((i) => i.name)).toEqual(["רסק עגבניות", "ביצה", "שמן זית"]);
   });
 
-  it("refuses unknown layouts and code spaces instead of guessing", async () => {
-    const { buildRecipesFromTable, recordsTable } = await load();
-    expect(buildRecipesFromTable(recordsTable(["a", "b", "c"], [{ a: 1, b: 2, c: 3 }]), known).error).toMatch(/not recognised/);
-    // two candidate ingredient columns → ambiguous
-    expect(buildRecipesFromTable(recordsTable(["mmitzrach", "smlmitzrach", "rechiv", "mishkal"], [{ mmitzrach: 1, smlmitzrach: 2, rechiv: 2, mishkal: 3 }]), known).error).toMatch(/ambiguous/);
-    // codes that are not Tzameret foods → nothing imported
-    const foreign = recordsTable(["mmitzrach", "smlmitzrach_rechiv", "achuz"], [{ mmitzrach: 9, smlmitzrach_rechiv: 777, achuz: 40 }, { mmitzrach: 9, smlmitzrach_rechiv: 778, achuz: 60 }]);
-    const r = buildRecipesFromTable(foreign, known);
-    expect(r.statements).toEqual([]);
-    expect(r.error).toMatch(/0% of ingredient codes/);
+  it("never guesses: no mapping, a missing column, or two quantity columns → nothing", async () => {
+    const { buildRecipesFromMapping, recordsTable } = await load();
+    const t = recordsTable(header, rows);
+    expect(buildRecipesFromMapping(t, null, known).error).toMatch(/no "recipe"/);
+    expect(buildRecipesFromMapping(t, { columns: { ...mapping.columns, recipe: "mmitzrach" } }, known).error).toMatch(/not in the table/);
+    expect(buildRecipesFromMapping(t, { columns: { ...mapping.columns, share: "אחוז" } }, known).error).toMatch(/exactly one/);
   });
 
-  it("percentages become shares", async () => {
-    const { buildRecipesFromTable, recordsTable } = await load();
-    const r = buildRecipesFromTable(recordsTable(["mmitzrach", "smlmitzrach_rechiv", "achuz"], [{ mmitzrach: 4001, smlmitzrach_rechiv: 2001, achuz: 40 }, { mmitzrach: 4001, smlmitzrach_rechiv: 2002, achuz: 60 }]), known);
+  it("all or nothing: one invalid row or one unknown ingredient refuses the whole import", async () => {
+    const { buildRecipesFromMapping, recordsTable } = await load();
+    const bad = buildRecipesFromMapping(recordsTable(header, [...rows, { _id: 4, "קוד מתכון": 3001, "קוד רכיב": 2002, "משקל בגרמים": -5, "שם רכיב": "x" }]), mapping, known);
+    expect(bad.statements).toEqual([]);
+    expect(bad.error).toMatch(/1 invalid row.*row(s)? 4/);
+    const foreign = buildRecipesFromMapping(recordsTable(header, [...rows, { _id: 5, "קוד מתכון": 3001, "קוד רכיב": 9999, "משקל בגרמים": 5, "שם רכיב": "?" }]), mapping, known);
+    expect(foreign.statements).toEqual([]);
+    expect(foreign.error).toMatch(/not Tzameret foods.*9999/);
+  });
+
+  it("percentages become shares when the mapping says so", async () => {
+    const { buildRecipesFromMapping, recordsTable } = await load();
+    const t = recordsTable(["קוד מתכון", "קוד רכיב", "אחוז"], [{ "קוד מתכון": 4001, "קוד רכיב": 2001, "אחוז": 40 }, { "קוד מתכון": 4001, "קוד רכיב": 2002, "אחוז": 60 }]);
+    const r = buildRecipesFromMapping(t, { columns: { recipe: "קוד מתכון", ingredient: "קוד רכיב", share: "אחוז" }, sharePercent: true }, known);
     expect(r.error).toBeNull();
     expect(r.statements.join("\n")).toContain("0.4);");
+  });
+});
+
+describe("recipes structure inspection (read-only)", () => {
+  it("reports the real column names of the local copy, Hebrew included, without importing", async () => {
+    // @ts-ignore — plain .mjs script
+    const { inspectLocal, reportText } = await import("../scripts/moh-recipes-inspect.mjs");
+    const home = fs.mkdtempSync(path.join((await import("node:os")).tmpdir(), "fp-home-"));
+    const dir = path.join(home, "FitPilot-licenses", "moh-tzameret-2026-12-07");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "recipes-abc.json"), JSON.stringify({ total: 2, fields: [{ id: "קוד מתכון", type: "int" }, { id: "קוד רכיב", type: "int" }, { id: "משקל", type: "numeric" }], records: [{ "קוד מתכון": 1, "קוד רכיב": 2, "משקל": 3 }] }));
+    const before = fs.readFileSync(path.join(dir, "recipes-abc.json"), "utf8");
+    const local = inspectLocal(home);
+    expect(local[0].fields.map((f: { id: string }) => f.id)).toEqual(["קוד מתכון", "קוד רכיב", "משקל"]);
+    const text = reportText(null, "offline", local);
+    expect(text).toContain("קוד מתכון:int | קוד רכיב:int | משקל:numeric");
+    expect(text).toContain("לא יובא דבר");
+    expect(fs.readFileSync(path.join(dir, "recipes-abc.json"), "utf8")).toBe(before); // the local copy is never changed
   });
 });

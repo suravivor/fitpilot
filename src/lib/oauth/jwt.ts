@@ -24,6 +24,8 @@ export interface IdClaims {
   email?: string;
   email_verified?: boolean | string;
   is_private_email?: boolean | string;
+  /** When the user last actively signed in at the provider (seconds). */
+  auth_time?: number | string;
 }
 
 export type Jwks = { keys: Array<JsonWebKey & { kid?: string; alg?: string }> };
