@@ -12,6 +12,13 @@
 //     the "opened" reporting service worker are served; new endpoints refuse anonymous calls (401);
 //     Google sign-up starts exactly when Google sign-in is configured
 import { spawnSync } from "node:child_process";
+/** The JSON array in wrangler's output, ignoring any warning text around it (warnings may contain "["). */
+function jsonOut(out) {
+  const s = String(out ?? "");
+  const m = /\[\s*\{/.exec(s);
+  if (!m) throw new Error("no JSON in wrangler output");
+  return JSON.parse(s.slice(m.index, s.lastIndexOf("]") + 1));
+}
 
 const APP_URL = process.env.FITPILOT_SETUP_URL || "https://fitpilot.pages.dev"; // override only for offline testing
 const arg = (k, d) => (process.argv.find((a) => a.startsWith(`--${k}=`)) ?? `=${d ?? ""}`).split("=").slice(1).join("=");
@@ -83,7 +90,7 @@ const q = spawnSync("npx", ["--yes", "wrangler@4.170.0", "d1", "execute", "fitpi
 });
 let applied = [];
 try {
-  applied = JSON.parse(q.stdout.slice(q.stdout.indexOf("["))).flatMap((r) => (r.results ?? []).map((x) => x.name));
+  applied = jsonOut(q.stdout).flatMap((r) => (r.results ?? []).map((x) => x.name));
 } catch {}
 check(applied.includes("0011_life_coach.sql"), "migration 0011_life_coach.sql applied");
 check(applied.includes("0012_accounts_foods.sql"), "migration 0012_accounts_foods.sql applied");

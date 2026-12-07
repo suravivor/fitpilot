@@ -22,6 +22,13 @@ import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import readline from "node:readline/promises";
+/** The JSON array in wrangler's output, ignoring any warning text around it (warnings may contain "["). */
+function jsonOut(out) {
+  const s = String(out ?? "");
+  const m = /\[\s*\{/.exec(s);
+  if (!m) throw new Error("no JSON in wrangler output");
+  return JSON.parse(s.slice(m.index, s.lastIndexOf("]") + 1));
+}
 
 const WRANGLER = "wrangler@4.170.0";
 const PROD_DB = { binding: "DB", name: "fitpilot_db_preview", id: "8bb17311-926c-4dcf-bb56-f09c9332218e" };
@@ -67,7 +74,7 @@ if (REQUIRE_APPLIED.length) {
   if (q.code !== 0) stop("Could not read the applied migrations.", q.out);
   let applied = [];
   try {
-    applied = JSON.parse(q.out.slice(q.out.indexOf("["))).flatMap((r) => (r.results ?? []).map((x) => x.name));
+    applied = jsonOut(q.out).flatMap((r) => (r.results ?? []).map((x) => x.name));
   } catch {
     stop("Could not parse the applied migrations list.", q.out);
   }
