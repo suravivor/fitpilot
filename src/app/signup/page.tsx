@@ -5,8 +5,7 @@ export const runtime = "edge";
 export default function SignupPage({ searchParams }: { searchParams: { oauth?: string } }) {
   return (
     <>
-      <AuthForm mode="signup" />
-      <OAuthButtons mode="signup" oauth={searchParams.oauth} />
+      <AuthForm mode="signup" top={<OAuthButtons mode="signup" oauth={searchParams.oauth} />} />
     </>
   );
 }

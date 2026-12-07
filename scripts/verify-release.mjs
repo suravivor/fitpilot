@@ -2,7 +2,7 @@
 // FitPilot — pre-backup / pre-release verification. READ-ONLY: no git writes, no network, no Cloudflare.
 //
 //   node scripts/verify-release.mjs --stage=backup    live version as deployed (0ed73af+release), ≥145 tests
-//   node scripts/verify-release.mjs --stage=release   after applying the release patch, ≥215 tests (145 live + 70 new)
+//   node scripts/verify-release.mjs --stage=release   after applying the release patch, ≥246 tests
 //   optional: --min-tests=N  --base=origin/main
 //
 // Checks, and exits non-zero on any problem:
@@ -23,7 +23,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const arg = (k, d) => (process.argv.find((a) => a.startsWith(`--${k}=`)) ?? `=${d}`).split("=").slice(1).join("=");
 const STAGE = arg("stage", "release");
 // 145 = live release (incl. the 10 tests that exist only on this computer); +34 Life Coach +5 decisions A/B +6 quality fixes.
-const MIN_TESTS = Number(arg("min-tests", STAGE === "backup" ? "145" : "215"));
+const MIN_TESTS = Number(arg("min-tests", STAGE === "backup" ? "145" : "246"));
 const BASE = arg("base", "origin/main");
 const isWin = process.platform === "win32";
 let problems = 0;
@@ -46,7 +46,7 @@ const required = [
   "src/lib/admin.ts",
   "src/app/admin/landing/page.tsx",
   "src/lib/connect/dispatch.ts",
-  ...(STAGE === "release" ? ["src/lib/coach/lifecoach.ts", "src/lib/coach/active.ts", "src/lib/oauth/flow.ts", "src/lib/hydration.ts", "scripts/migrate-production.mjs", "scripts/usda-import.mjs", "scripts/moh-import.mjs", "data/usda-he-foods.json", "migrations/0011_life_coach.sql", "migrations/0012_accounts_foods.sql"] : []),
+  ...(STAGE === "release" ? ["src/lib/coach/lifecoach.ts", "src/lib/coach/active.ts", "src/lib/oauth/flow.ts", "src/lib/hydration.ts", "scripts/migrate-production.mjs", "scripts/usda-import.mjs", "scripts/moh-import.mjs", "data/usda-he-foods.json", "migrations/0011_life_coach.sql", "migrations/0012_accounts_foods.sql", "migrations/0013_product_completion.sql", "src/lib/coach/learning.ts", "src/lib/connect/guidance.ts", "public/zxing/zxing_reader.wasm"] : []),
   ...["0001_init", "0002_workout_measurements_checkins", "0003_seed_exercises", "0004_meal_prep_and_recommendation_actions", "0005_fitpilot2_coach_platform", "0006_seed_food_reference", "0007_auth_attempts", "0008_connect", "0009_nutrition_quality", "0010_site_content"].map((m) => `migrations/${m}.sql`),
 ];
 for (const f of required) existsSync(join(ROOT, f)) ? ok(f) : bad(`missing: ${f}`);

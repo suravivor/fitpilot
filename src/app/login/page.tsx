@@ -7,8 +7,7 @@ export const runtime = "edge";
 export default function LoginPage({ searchParams }: { searchParams: { next?: string; oauth?: string } }) {
   return (
     <>
-      <AuthForm mode="login" next={safeNext(searchParams.next)} />
-      <OAuthButtons mode="login" oauth={searchParams.oauth} />
+      <AuthForm mode="login" next={safeNext(searchParams.next)} top={<OAuthButtons mode="login" oauth={searchParams.oauth} />} />
     </>
   );
 }

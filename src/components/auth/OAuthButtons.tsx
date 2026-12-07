@@ -30,22 +30,22 @@ export default function OAuthButtons({ mode, oauth }: { mode: "login" | "signup"
   const msg = oauth ? OAUTH_MSG[oauth] ?? null : null;
   if (!providers.length && !msg) return null;
   return (
-    <div dir="rtl" className="mx-auto -mt-4 w-full max-w-[420px] px-5 pb-10" data-testid="oauth-buttons">
-      {msg && <p className="mb-3 rounded-[10px] bg-surface p-3 text-sm" role="status">{msg}</p>}
-      {providers.length > 0 && (
-        <div className="mb-3 flex items-center gap-3 text-xs text-muted"><span className="h-px flex-1 bg-line" />או<span className="h-px flex-1 bg-line" /></div>
-      )}
+    <div dir="rtl" data-testid="oauth-buttons">
+      {msg && <p className="mb-3 rounded-[10px] bg-paper p-3 text-sm" role="status">{msg}</p>}
       {providers.map((p) => (
-        <a key={p} href={`/api/oauth/${p}/start?mode=${mode}`} className="mb-2 flex h-12 w-full items-center justify-center rounded-[14px] border border-line bg-surface font-semibold">
+        <a key={p} href={`/api/oauth/${p}/start?mode=${mode}`} className="mb-2 flex h-12 w-full items-center justify-center rounded-[14px] border border-line bg-paper font-semibold">
           {p === "google" ? <><GoogleMark />המשך עם Google</> : "התחברות עם Apple"}
         </a>
       ))}
       {providers.includes("google") && (
         <p className="text-center text-xs text-muted">
-          {mode === "signup" ? "נפתח חשבון חדש לפי חשבון Google שלך. לא נוצרת סיסמה." : "כבר חיברת את Google בהגדרות? תיכנס לחשבון שלך. אין לך חשבון? ייפתח חשבון חדש."}
+          {mode === "signup" ? "נפתח חשבון חדש לפי חשבון Google שלך, בלי סיסמה." : "כבר חיברת את Google? תיכנס לחשבון שלך. אין לך חשבון? ייפתח חשבון חדש."}
         </p>
       )}
       {providers.includes("apple") && <p className="mt-1 text-center text-xs text-muted">Apple עובד לחשבון שכבר חיברתם בהגדרות.</p>}
+      {providers.length > 0 && (
+        <div className="mt-3 flex items-center gap-3 text-xs text-muted"><span className="h-px flex-1 bg-line" />או עם אימייל<span className="h-px flex-1 bg-line" /></div>
+      )}
     </div>
   );
 }

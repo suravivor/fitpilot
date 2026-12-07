@@ -242,6 +242,17 @@ describe("Ministry of Health foods (Tzameret)", () => {
     const { loadCandidateFoods } = await import("@/lib/repo/foods");
     expect((await loadCandidateFoods(db, "c1")).some((f) => f.source === "MOH")).toBe(false);
   });
+
+  it("photo / text matching reaches Tzameret through the pre-filter (a dish only Tzameret knows is matched)", async () => {
+    const { matchCandidates } = await import("@/lib/repo/foods");
+    const { analyze } = await import("@/lib/food/analyze");
+    const foods = await matchCandidates(db, "c1", ["ג׳חנון", "Jachnun"]);
+    expect(foods.filter((f) => f.source === "MOH").length).toBeGreaterThan(0);
+    expect(foods.filter((f) => f.source === "MOH").length).toBeLessThanOrEqual(300);
+    const a = analyze([{ name_he: "ג׳חנון", name_en: "Jachnun", grams_low: 160, grams_high: 200, confidence: 0.8 } as never], foods, new Map(), "he");
+    expect(a.items[0].match?.foodId).toBe("moh_1003");
+    expect(a.items[0].match?.source).toBe("MOH");
+  });
 });
 
 afterAll(async () => { await mf?.dispose(); });

@@ -218,3 +218,68 @@ describe("Push opened", () => {
     expect(observationProgress("2026-12-21").complete).toBe(true);
   });
 });
+
+describe("branded products (barcode)", () => {
+  it("stores brand, pack size and the source's update date for the scanning user only", async () => {
+    const { lookupBarcode, productInfo } = await import("@/lib/repo/foods");
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ status: 1, product: { product_name_he: "יוגורט חלבון", brands: "יופלה,Yoplait", quantity: "200 גרם", last_modified_t: 1733000000, serving_quantity: 200, nutriments: { "energy-kcal_100g": 70, proteins_100g: 10, carbohydrates_100g: 5, fat_100g: 1 } } }), { status: 200 })) as typeof fetch;
+    try {
+      const f = await lookupBarcode(db, U, "7290000066318");
+      expect(f?.name).toBe("יוגורט חלבון (יופלה)");
+      expect(await productInfo(db, U, f!.id)).toEqual({ brand: "יופלה", packageSize: "200 גרם", updatedAt: "2024-11-30", source: "OFF" });
+      expect((await productInfo(db, "usr_other", f!.id)).brand).toBeNull(); // another user never sees this cached scan
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+});
+
+describe("Ministry of Health recipes", () => {
+  // @ts-ignore — plain .mjs script
+  const load = () => import("../scripts/moh-import.mjs");
+  const known = new Set(["2001", "2002", "2003", "3001"]);
+
+  it("imports a recognised recipe table (only added rows) and shows the composition of the dish", async () => {
+    const { buildRecipesFromTable, recordsTable } = await load();
+    await db.prepare(`INSERT INTO food_items (id, name, calories_per_100, protein_per_100, carbs_per_100, fat_per_100, source, verified, source_ref) VALUES
+      ('moh_3001','שקשוקה ביתית',110,6,5,8,'MOH',1,'3001'), ('moh_2001','ביצה',143,12.6,0.7,9.5,'MOH',1,'2001'), ('moh_2002','רסק עגבניות',80,4,15,0.5,'MOH',1,'2002'), ('moh_2003','שמן זית',884,0,0,100,'MOH',1,'2003')`).run();
+    const t = recordsTable(["_id", "mmitzrach", "smlmitzrach_rechiv", "mishkal"], [
+      { _id: 1, mmitzrach: 3001, smlmitzrach_rechiv: 2001, mishkal: 100 },
+      { _id: 2, mmitzrach: 3001, smlmitzrach_rechiv: 2002, mishkal: 200 },
+      { _id: 3, mmitzrach: 3001, smlmitzrach_rechiv: 2003, mishkal: 15 },
+      { _id: 4, mmitzrach: 3001, smlmitzrach_rechiv: 2003, mishkal: -5 }, // impossible → rejected
+    ]);
+    const r = buildRecipesFromTable(t, known);
+    expect(r.error).toBeNull();
+    expect(r).toMatchObject({ recipes: 1, ingredients: 3, rejectedRows: 1, matchRate: 100 });
+    expect(r.statements.every((s: string) => s.startsWith("INSERT OR IGNORE"))).toBe(true);
+    for (const s of r.statements) await db.prepare(s).run();
+    for (const s of r.statements) await db.prepare(s).run(); // a re-run adds nothing
+    expect((await db.prepare(`SELECT COUNT(*) AS n FROM food_recipe_ingredients`).first<{ n: number }>())!.n).toBe(3);
+    const { recipeForFood } = await import("@/lib/repo/foods");
+    const v = await recipeForFood(db, "moh_3001");
+    expect(v?.totalG).toBe(315);
+    expect(v?.ingredients.map((i) => i.name)).toEqual(["רסק עגבניות", "ביצה", "שמן זית"]);
+  });
+
+  it("refuses unknown layouts and code spaces instead of guessing", async () => {
+    const { buildRecipesFromTable, recordsTable } = await load();
+    expect(buildRecipesFromTable(recordsTable(["a", "b", "c"], [{ a: 1, b: 2, c: 3 }]), known).error).toMatch(/not recognised/);
+    // two candidate ingredient columns → ambiguous
+    expect(buildRecipesFromTable(recordsTable(["mmitzrach", "smlmitzrach", "rechiv", "mishkal"], [{ mmitzrach: 1, smlmitzrach: 2, rechiv: 2, mishkal: 3 }]), known).error).toMatch(/ambiguous/);
+    // codes that are not Tzameret foods → nothing imported
+    const foreign = recordsTable(["mmitzrach", "smlmitzrach_rechiv", "achuz"], [{ mmitzrach: 9, smlmitzrach_rechiv: 777, achuz: 40 }, { mmitzrach: 9, smlmitzrach_rechiv: 778, achuz: 60 }]);
+    const r = buildRecipesFromTable(foreign, known);
+    expect(r.statements).toEqual([]);
+    expect(r.error).toMatch(/0% of ingredient codes/);
+  });
+
+  it("percentages become shares", async () => {
+    const { buildRecipesFromTable, recordsTable } = await load();
+    const r = buildRecipesFromTable(recordsTable(["mmitzrach", "smlmitzrach_rechiv", "achuz"], [{ mmitzrach: 4001, smlmitzrach_rechiv: 2001, achuz: 40 }, { mmitzrach: 4001, smlmitzrach_rechiv: 2002, achuz: 60 }]), known);
+    expect(r.error).toBeNull();
+    expect(r.statements.join("\n")).toContain("0.4);");
+  });
+});

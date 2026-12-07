@@ -1,4 +1,5 @@
 "use client";
+import RecipeInfo from "./RecipeInfo";
 import { useMemo, useState } from "react";
 import { alcoholFor, macrosFor, unitsFor } from "@/lib/food/calc";
 import { L, type Lang } from "@/lib/i18n-inline";
@@ -40,6 +41,7 @@ export default function AmountPicker({
   return (
     <div>
       <p className="text-xs text-muted">{sourceLabel(food.source, lang)}</p>
+      {food.source === "MOH" && <RecipeInfo foodId={food.id} lang={lang} />}
       {units.length > 0 ? (
         <div className="mt-3 space-y-2">
           {units.map((u) => (

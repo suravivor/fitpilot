@@ -7,7 +7,10 @@
 //   • /api/health: ready, build = the new stamp (≠ old), push, connect, connectTables true,
 //     connectProbe NOT active, no misnamedPepperKeys
 //   • /welcome → 200, Connect tool without a key → 401
-//   • migrations 0011_life_coach.sql and 0012_accounts_foods.sql are applied in Production (fitpilot_db_preview = production)
+//   • migrations 0011, 0012 and 0013 are applied in Production (fitpilot_db_preview = production)
+//   • product completion (0013 release): OpenAPI opens with the assistant briefing; the iPhone barcode decoder and
+//     the "opened" reporting service worker are served; new endpoints refuse anonymous calls (401);
+//     Google sign-up starts exactly when Google sign-in is configured
 import { spawnSync } from "node:child_process";
 
 const APP_URL = process.env.FITPILOT_SETUP_URL || "https://fitpilot.pages.dev"; // override only for offline testing
@@ -52,6 +55,27 @@ check(w?.status === 200, `/welcome → ${w?.status ?? "no answer"}`);
 const t = await get("/api/connect/v1/tools/get_today");
 check(t?.status === 401, `Connect without a key → ${t?.status ?? "no answer"} (expected 401)`);
 
+// ── product completion (read-only, no session) ──
+const oa = await get("/api/connect/v1/openapi");
+let doc = null;
+try { doc = oa ? await oa.json() : null; } catch {}
+check(String(doc?.info?.description ?? "").startsWith("ASSISTANT BRIEFING") && !!doc?.info?.["x-briefing-version"], `OpenAPI opens with the assistant briefing (v${doc?.info?.["x-briefing-version"] ?? "?"})`);
+const wasm = await get("/zxing/zxing_reader.wasm");
+const wasmBytes = wasm?.ok ? (await wasm.arrayBuffer()).byteLength : 0;
+check(wasmBytes > 500_000, `iPhone barcode decoder served (${wasmBytes} bytes)`);
+const sw = await get("/sw.js");
+check(!!sw?.ok && (await sw.text()).includes("/api/push/opened"), "service worker reports opened notifications");
+const po = await fetch(`${APP_URL}/api/push/opened`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).catch(() => null);
+check(po?.status === 401, `push/opened without a session → ${po?.status ?? "no answer"} (expected 401)`);
+const rc = await fetch(`${APP_URL}/api/coach/recommendations/x`, { method: "POST", headers: { "content-type": "application/json" }, body: '{"action":"accept"}' }).catch(() => null);
+check(rc?.status === 401, `recommendations without a session → ${rc?.status ?? "no answer"} (expected 401)`);
+const gl = await fetch(`${APP_URL}/api/oauth/google/start?mode=login`, { redirect: "manual" }).catch(() => null);
+const gs = await fetch(`${APP_URL}/api/oauth/google/start?mode=signup`, { redirect: "manual" }).catch(() => null);
+const googleOn = !!gl && gl.status >= 300 && gl.status < 400;
+check(googleOn ? gs?.status >= 300 && gs?.status < 400 && String(gs.headers.get("location")).startsWith("https://accounts.google.com/") : gs?.status === 404, `Google sign-up ${googleOn ? "starts (redirects to Google)" : "off, as Google is not configured"}`);
+const su = await get("/signup");
+check(su?.status === 200 && (!googleOn || (await su.text()).includes("המשך עם Google")), `/signup → ${su?.status ?? "no answer"}${googleOn ? " with “המשך עם Google”" : ""}`);
+
 const q = spawnSync("npx", ["--yes", "wrangler@4.170.0", "d1", "execute", "fitpilot_db_preview", "--remote", "--json", "--command", isWin ? '"SELECT name FROM d1_migrations ORDER BY id"' : "SELECT name FROM d1_migrations ORDER BY id"], {
   encoding: "utf8",
   shell: isWin,
@@ -63,6 +87,7 @@ try {
 } catch {}
 check(applied.includes("0011_life_coach.sql"), "migration 0011_life_coach.sql applied");
 check(applied.includes("0012_accounts_foods.sql"), "migration 0012_accounts_foods.sql applied");
+check(applied.includes("0013_product_completion.sql"), "migration 0013_product_completion.sql applied");
 check(applied.includes("0009_nutrition_quality.sql") && applied.includes("0010_site_content.sql"), "0009 and 0010 still applied");
 
 console.log(problems ? `\n✖ ${problems} check(s) failed.` : "\n✔ Release verified.");

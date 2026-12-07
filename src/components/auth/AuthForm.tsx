@@ -8,7 +8,7 @@ import { Button } from "../ui/Button";
 import { PASSWORD_MIN_CHARS, passwordProblem, signupErrorMessage } from "@/lib/password-policy";
 import { safeNext } from "@/lib/safe-next";
 
-export default function AuthForm({ mode, next }: { mode: "login" | "signup"; next?: string }) {
+export default function AuthForm({ mode, next, top }: { mode: "login" | "signup"; next?: string; top?: React.ReactNode }) {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -59,6 +59,7 @@ export default function AuthForm({ mode, next }: { mode: "login" | "signup"; nex
         <p className="mt-1 text-muted">{signup ? "מאמן אישי בכיס: תזונה, אימונים ומישהו שמחזיק איתך את הקו." : "טוב לראות אותך שוב."}</p>
       </div>
       <form onSubmit={submit} className="space-y-4 rounded-hero bg-surface p-6 shadow-lift">
+        {top}
         <label className="block">
           <span className="mb-1.5 block text-sm font-medium">אימייל</span>
           <input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} className="h-12 w-full rounded-[14px] border border-line bg-paper px-3 ltr" />
