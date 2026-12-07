@@ -619,7 +619,7 @@ const getDeliveryPreferences: ReadTool = {
   method: "GET",
   summary:
     "Scheduled pull of coach messages. FitPilot is the source of truth for WHEN to deliver: pullTimes (local, timezone), quiet hours with date exceptions, maxPerPull. Call it at each pull time (re-read every time; never hard-code the times). If deliverNow, send each item of pending in your own words, and ONLY after the send succeeded call report_delivery with its eventId. A failed send is not reported and is offered again at the next pull (same day). report_delivery is idempotent — retry it safely.",
-  input: z.object({}).strict(),
+  input: z.object({}),
   run: async (ctx) => {
     const { prefs, tz, quiet } = await readDeliveryPrefs(ctx.db, ctx.viewer.userId);
     const minutes = localMinutes(ctx.now, tz);
