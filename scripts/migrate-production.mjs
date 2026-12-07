@@ -22,12 +22,22 @@ import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import readline from "node:readline/promises";
-/** The JSON array in wrangler's output, ignoring any warning text around it (warnings may contain "["). */
+/** The JSON array in wrangler's output, ignoring any warning text before or after it (warnings contain "[" and "]"). */
 function jsonOut(out) {
   const s = String(out ?? "");
-  const m = /\[\s*\{/.exec(s);
-  if (!m) throw new Error("no JSON in wrangler output");
-  return JSON.parse(s.slice(m.index, s.lastIndexOf("]") + 1));
+  const re = /\[\s*\{/g;
+  for (let m; (m = re.exec(s)); ) {
+    // Scan to the matching "]" (string-aware), then parse exactly that slice.
+    let depth = 0, inStr = false, esc = false;
+    for (let i = m.index; i < s.length; i++) {
+      const c = s[i];
+      if (inStr) { if (esc) esc = false; else if (c === "\\") esc = true; else if (c === '"') inStr = false; continue; }
+      if (c === '"') inStr = true;
+      else if (c === "[" || c === "{") depth++;
+      else if (c === "]" || c === "}") { depth--; if (depth === 0) { try { return JSON.parse(s.slice(m.index, i + 1)); } catch { break; } } }
+    }
+  }
+  throw new Error("no JSON in wrangler output");
 }
 
 const WRANGLER = "wrangler@4.170.0";

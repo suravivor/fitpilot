@@ -12,12 +12,22 @@
 //     the "opened" reporting service worker are served; new endpoints refuse anonymous calls (401);
 //     Google sign-up starts exactly when Google sign-in is configured
 import { spawnSync } from "node:child_process";
-/** The JSON array in wrangler's output, ignoring any warning text around it (warnings may contain "["). */
+/** The JSON array in wrangler's output, ignoring any warning text before or after it (warnings contain "[" and "]"). */
 function jsonOut(out) {
   const s = String(out ?? "");
-  const m = /\[\s*\{/.exec(s);
-  if (!m) throw new Error("no JSON in wrangler output");
-  return JSON.parse(s.slice(m.index, s.lastIndexOf("]") + 1));
+  const re = /\[\s*\{/g;
+  for (let m; (m = re.exec(s)); ) {
+    // Scan to the matching "]" (string-aware), then parse exactly that slice.
+    let depth = 0, inStr = false, esc = false;
+    for (let i = m.index; i < s.length; i++) {
+      const c = s[i];
+      if (inStr) { if (esc) esc = false; else if (c === "\\") esc = true; else if (c === '"') inStr = false; continue; }
+      if (c === '"') inStr = true;
+      else if (c === "[" || c === "{") depth++;
+      else if (c === "]" || c === "}") { depth--; if (depth === 0) { try { return JSON.parse(s.slice(m.index, i + 1)); } catch { break; } } }
+    }
+  }
+  throw new Error("no JSON in wrangler output");
 }
 
 const APP_URL = process.env.FITPILOT_SETUP_URL || "https://fitpilot.pages.dev"; // override only for offline testing
