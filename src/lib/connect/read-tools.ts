@@ -2,6 +2,7 @@
 // (snapshot, plan, analysis, repos) — no parallel calculation logic.
 import { assistantGuidance, BRIEFING_VERSION } from "./guidance";
 import { learningState, learningSummary, openRecommendations, patterns } from "@/lib/coach/learning";
+import { isQuietAt, nextPull, quietFor, readDeliveryPrefs } from "@/lib/coach/delivery-prefs";
 import { coordinationState } from "@/lib/coach/coordination";
 import { z } from "zod";
 import type { ToolCtx } from "./context";
@@ -16,7 +17,7 @@ import { getActivePlan, listPlans, nextPlanDay, listWorkouts, exerciseHistory, l
 import { getHabits, listCommitments, listMessages, listNotifications } from "@/lib/repo/coach";
 import { searchFoods, lookupBarcode } from "@/lib/repo/foods";
 import { isWorking, recommendNext, muscleRecovery, overallReadiness, volume } from "@/lib/training/progression";
-import { addDays, isValidDateStr, weekStart } from "@/lib/time";
+import { addDays, isValidDateStr, localDate, localMinutes, localTime, weekStart } from "@/lib/time";
 
 export interface ReadTool<S extends z.ZodTypeAny = z.ZodTypeAny> {
   name: string;
@@ -611,6 +612,57 @@ const getCoachInbox: ReadTool = {
   },
 };
 
+// ── Scheduled PULL delivery: FitPilot decides when; the assistant's scheduler only calls this at the listed times.
+const getDeliveryPreferences: ReadTool = {
+  name: "get_delivery_preferences",
+  scope: "read:coach",
+  method: "GET",
+  summary:
+    "Scheduled pull of coach messages. FitPilot is the source of truth for WHEN to deliver: pullTimes (local, timezone), quiet hours with date exceptions, maxPerPull. Call it at each pull time (re-read every time; never hard-code the times). If deliverNow, send each item of pending in your own words, and ONLY after the send succeeded call report_delivery with its eventId. A failed send is not reported and is offered again at the next pull (same day). report_delivery is idempotent — retry it safely.",
+  input: z.object({}).strict(),
+  run: async (ctx) => {
+    const { prefs, tz, quiet } = await readDeliveryPrefs(ctx.db, ctx.viewer.userId);
+    const minutes = localMinutes(ctx.now, tz);
+    const today = localDate(ctx.now, tz);
+    const quietNow = isQuietAt(ctx.now, tz, quiet, prefs);
+    const deliverNow = prefs.enabled && !quietNow;
+    const c = await coordinationState(ctx.db, ctx.viewer.userId, new Date(ctx.now.getTime() - minutes * 60_000));
+    const items = c.toDeliver.map((m) => ({ ...m, expiresAt: `${today}T23:59 (${tz})` }));
+    return {
+      source: "FitPilot (source of truth — do not hard-code these values)",
+      mode: "pull",
+      enabled: prefs.enabled,
+      timezone: tz,
+      pullTimes: prefs.pullTimes,
+      maxPerPull: prefs.maxPerPull,
+      quietHours: quiet,
+      quietToday: quietFor(today, quiet, prefs),
+      quietExceptions: prefs.quietExceptions,
+      nowLocal: `${today}T${localTime(ctx.now, tz)}`,
+      quietNow,
+      deliverNow,
+      nextPull: nextPull(ctx.now, tz, prefs),
+      pending: deliverNow ? items.slice(0, prefs.maxPerPull) : [],
+      pendingTotal: items.length,
+      deliveredTodayEventIds: c.assistantDeliveredEventIds,
+      protocol: [
+        "At each pullTimes entry (in timezone), call get_delivery_preferences.",
+        "If deliverNow is false (quiet hours, an exception day, or delivery off): send nothing.",
+        "Send each pending item once, in your own words, before its expiresAt.",
+        "After a SUCCESSFUL send: report_delivery {topic, eventId, channel}. Never report before or without a successful send.",
+        "Send failed → do not report; the item is offered again at the next pull while it is still relevant.",
+        "report_delivery failed → retry it (idempotent; the same eventId is never delivered twice once reported).",
+      ],
+    };
+  },
+  text: ((d: { deliverNow: boolean; pending: Array<{ title: string; eventId: string }>; nextPull: { date: string; time: string }; pullTimes: string[]; timezone: string; quietNow: boolean }) =>
+    [
+      `מסירה בשעות: ${d.pullTimes.join(", ")} (${d.timezone}). ${d.quietNow ? "עכשיו שעות שקט — לא שולחים." : d.deliverNow ? `ממתינות ${d.pending.length} הודעות.` : "המסירה כבויה."}`,
+      ...d.pending.map((m) => `• ${m.title} [${m.eventId}]`),
+      `המשיכה הבאה: ${d.nextPull.date} ${d.nextPull.time}.`,
+    ].join("\n")) as never,
+};
+
 export const READ_TOOLS: ReadTool[] = [
   getProfile,
   getToday,
@@ -631,4 +683,5 @@ export const READ_TOOLS: ReadTool[] = [
   getHabitsTool,
   getWeeklySummary,
   getCoachInbox,
+  getDeliveryPreferences,
 ];

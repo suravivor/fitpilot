@@ -55,6 +55,7 @@ export default function SettingsPanel({
   pushConfigured,
   hasPassword = true,
   reauthProvider = null,
+  reauthDeleteOn = false,
 }: {
   lang: Lang;
   name: string;
@@ -68,6 +69,8 @@ export default function SettingsPanel({
   hasPassword?: boolean;
   /** Accounts without a password confirm deletion by signing in again with this linked provider. */
   reauthProvider?: "google" | "apple" | null;
+  /** Server switch GOOGLE_REAUTH_DELETE: while off, the Google step is a check only and nothing can be deleted. */
+  reauthDeleteOn?: boolean;
 }) {
   const router = useRouter();
   const [s, setS] = useState(settings);
@@ -102,6 +105,10 @@ export default function SettingsPanel({
     if (h) {
       setReauth(h);
       setDel(true);
+      history.replaceState(null, "", window.location.pathname);
+    } else if (err === "checked_ok") {
+      setDel(true);
+      toast(L(lang, "הבדיקה עברה: Google שלח זמן התחברות תקין וטרי לחשבון המקושר. המחיקה עצמה עדיין סגורה עד שתופעל.", "Check passed: Google sent a valid, fresh sign-in time. Deletion itself is still switched off."), "ok");
       history.replaceState(null, "", window.location.pathname);
     } else if (err) {
       setDel(true);
@@ -464,6 +471,13 @@ export default function SettingsPanel({
             >
               {L(lang, "מחיקה לצמיתות", "Delete permanently")}
             </Button>
+          </>
+        ) : reauthProvider && !reauthDeleteOn ? (
+          <>
+            <p className="mt-4 rounded-[12px] bg-surface-2 p-3 text-sm" data-testid="delete-unavailable">{L(lang, "מחיקה של חשבון שנפתח עם Google עדיין לא זמינה: היא תיפתח אחרי שאימות מחדש מול Google יאושר. בינתיים אפשר לפנות לתמיכה. החשבון והנתונים לא השתנו.", "Deleting an account opened with Google isn't available yet; it opens once re-verification with Google is confirmed. Meanwhile, contact support. Nothing was changed.")}</p>
+            <a href={`/api/oauth/google/start?mode=reauth`} data-testid="reauth-check" className="mt-3 flex h-11 w-full items-center justify-center rounded-[14px] border border-line bg-paper text-sm font-semibold">
+              {L(lang, "בדיקת אימות מול Google (לא מוחקת)", "Check verification with Google (deletes nothing)")}
+            </a>
           </>
         ) : reauthProvider ? (
           <>

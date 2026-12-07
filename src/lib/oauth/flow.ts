@@ -131,7 +131,8 @@ export type CallbackResult =
   | { kind: "linked"; provider: Provider }
   | { kind: "login"; provider: Provider; ticket: string; created: boolean }
   | { kind: "reauth"; provider: Provider; ticket: string }
-  | { kind: "error"; mode: Mode | null; code: "state" | "expired" | "provider" | "token" | "not_linked" | "signup_unavailable" | "linked_elsewhere" | "session_mismatch" | "reauth_mismatch" | "reauth_stale" | "reauth_no_auth_time" | "reauth_unsupported" };
+  | { kind: "reauth_checked"; provider: Provider }
+  | { kind: "error"; mode: Mode | null; code: "state" | "expired" | "provider" | "token" | "not_linked" | "signup_unavailable" | "linked_elsewhere" | "session_mismatch" | "reauth_mismatch" | "reauth_stale" | "reauth_no_auth_time" | "reauth_unsupported" | "identity_locked" };
 
 export async function handleCallback(
   db: D1Database,
@@ -185,6 +186,7 @@ export async function handleCallback(
     if (!existing || existing.user_id !== row.user_id) return { kind: "error", mode, code: "reauth_mismatch" };
     const fresh = authTimeFresh(claims.auth_time);
     if (fresh !== "ok") return { kind: "error", mode, code: fresh === "missing" ? "reauth_no_auth_time" : "reauth_stale" };
+    if (!reauthDeleteEnabled()) return { kind: "reauth_checked", provider: p }; // check only: no ticket
     return { kind: "reauth", provider: p, ticket: await issueTicket(db, row.user_id!, p, "reauth") };
   }
 
@@ -192,6 +194,12 @@ export async function handleCallback(
   if (mode === "link") {
     if (existing && existing.user_id !== row.user_id) return { kind: "error", mode, code: "linked_elsewhere" };
     if (!existing) {
+      // An account WITHOUT a password is its Google identity: a session alone must never swap it for another
+      // Google account (that would hand the account — and its deletion — to whoever holds the session).
+      const owner = await db.prepare(`SELECT password_hash FROM users WHERE id = ?`).bind(row.user_id).first<{ password_hash: string | null }>();
+      const passwordless = !owner?.password_hash || owner.password_hash.length <= 10;
+      const sameProvider = await db.prepare(`SELECT 1 AS x FROM auth_identities WHERE user_id = ? AND provider = ?`).bind(row.user_id, p).first();
+      if (passwordless && sameProvider) return { kind: "error", mode, code: "identity_locked" };
       // One identity per provider per account: replace a previous link of the same provider by this account only.
       await db.batch([
         db.prepare(`DELETE FROM auth_identities WHERE user_id = ? AND provider = ?`).bind(row.user_id, p),
@@ -257,6 +265,16 @@ export async function issueTicket(db: D1Database, userId: string, p: Provider, p
 export const REAUTH_MAX_AGE_SEC = 600;
 
 /**
+ * Deleting an account WITHOUT a password via Google re-verification is OFF unless GOOGLE_REAUTH_DELETE = "on".
+ * Turn it on only after the Google project is In production + Verified with "Session age claims" enabled, and a
+ * real check (Settings → delete → verify) reported a valid auth_time. While off, the same flow runs as a CHECK:
+ * it verifies everything and reports whether auth_time arrived, but never issues a deletion ticket.
+ */
+export function reauthDeleteEnabled(env: (k: string) => string | undefined = (k) => getVar(k as never)): boolean {
+  return env("GOOGLE_REAUTH_DELETE") === "on";
+}
+
+/**
  * auth_time from a verified ID token: an integer (seconds), not in the future (60 s clock tolerance) and at most
  * REAUTH_MAX_AGE_SEC old. Missing / not a number / stale / future → refused. Fails closed.
  */
@@ -311,6 +329,8 @@ export async function unlinkIdentity(db: D1Database, userId: string, id: string)
   if (!ids.some((x) => x.id === id)) return "not_found";
   const hasPassword = !!u?.password_hash && u.password_hash.length > 10;
   if (!hasPassword && ids.length <= 1) return "last_method";
+  // Without a password the Google identity is the account itself: it cannot be removed (and then replaced).
+  if (!hasPassword && ids.find((x) => x.id === id)?.provider === "google") return "last_method";
   await db.prepare(`DELETE FROM auth_identities WHERE id = ? AND user_id = ?`).bind(id, userId).run();
   return "ok";
 }

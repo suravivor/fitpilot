@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { deliveryPrefsSchema, writeDeliveryPrefs } from "@/lib/coach/delivery-prefs";
 import { getDb } from "@/lib/cf";
 import { json, readJson, withViewer } from "@/lib/api";
 import { getOrCreateSettings, updateProfile, updateSettings, updateUserLocale } from "@/lib/db";
@@ -31,6 +32,8 @@ const schema = z.object({
   waterGoalMl: z.number().int().min(500).max(6000).optional(),
   checkinDay: z.number().int().min(0).max(6).optional(),
   checkinTime: hm.nullable().optional(),
+  // Scheduled pull delivery to assistants (FitPilot is the source of truth; see lib/coach/delivery-prefs.ts).
+  delivery: deliveryPrefsSchema.partial().optional(),
   dietaryPrefs: z.string().max(300).nullable().optional(),
   allergies: z.string().max(300).nullable().optional(),
   trainingDaysPerWeek: z.number().int().min(0).max(7).nullable().optional(),
@@ -82,5 +85,6 @@ export const POST = withViewer(async ({ viewer, req }) => {
   ];
   for (const [k, v] of map) if (v !== undefined) s[k] = v;
   if (Object.keys(s).length) await updateSettings(db, viewer.userId, s as Parameters<typeof updateSettings>[2]);
+  if (d.delivery) await writeDeliveryPrefs(db, viewer.userId, d.delivery);
   return json({ ok: true });
 });

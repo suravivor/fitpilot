@@ -69,6 +69,8 @@ async function pass() {
   add(w, w?.status === 200, `/welcome → ${w?.status ?? "no answer"}`);
   const t = await req("/api/connect/v1/tools/get_today");
   add(t, t?.status === 401, `Connect without a key → ${t?.status ?? "no answer"} (expected 401)`);
+  const dp = await req("/api/connect/v1/tools/get_delivery_preferences");
+  add(dp, dp?.status === 401, `get_delivery_preferences exists and needs a key → ${dp?.status ?? "no answer"} (expected 401)`);
   const oa = await req("/api/connect/v1/openapi");
   let doc = null;
   try { doc = oa?.ok ? await oa.json() : null; } catch {}
@@ -124,6 +126,7 @@ if (!NO_DB) {
   check(applied.includes("0011_life_coach.sql"), "migration 0011_life_coach.sql applied");
   check(applied.includes("0012_accounts_foods.sql"), "migration 0012_accounts_foods.sql applied");
   check(applied.includes("0013_product_completion.sql"), "migration 0013_product_completion.sql applied");
+  check(applied.includes("0014_delivery_prefs.sql"), "migration 0014_delivery_prefs.sql applied");
   check(applied.includes("0009_nutrition_quality.sql") && applied.includes("0010_site_content.sql"), "0009 and 0010 still applied");
 }
 

@@ -96,6 +96,6 @@ describe("2. OpenAPI operationId", () => {
       }
     }
     expect(new Set(ids).size).toBe(ids.length);
-    expect(ids.length).toBe(30);
+    expect(ids.length).toBe(31); // + get_delivery_preferences (scheduled pull)
   });
 });

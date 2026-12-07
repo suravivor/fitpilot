@@ -11,6 +11,7 @@ const NAME: Record<Provider, string> = { google: "Google", apple: "Apple" };
 const MSG: Record<string, [string, string]> = {
   "linked-google": ["Google חובר לחשבון. מעכשיו אפשר להתחבר גם דרכו — לאותו חשבון ולאותם נתונים.", "Google is linked. You can now sign in with it — same account, same data."],
   "linked-apple": ["Apple חובר לחשבון. מעכשיו אפשר להתחבר גם דרכו — לאותו חשבון ולאותם נתונים.", "Apple is linked. You can now sign in with it — same account, same data."],
+  identity_locked: ["לחשבון בלי סיסמה, חשבון ה-Google הוא דרך הכניסה עצמה, ולכן אי אפשר להחליף אותו בחשבון Google אחר. לא שונה דבר.", "For an account without a password, its Google account is the way in, so it can't be replaced by another Google account. Nothing changed."],
   linked_elsewhere: ["החשבון החיצוני הזה כבר מחובר לחשבון FitPilot אחר, ולכן לא חובר.", "That account is already linked to another FitPilot account, so it was not linked."],
   session_mismatch: ["החיבור לא הושלם: בדפדפן מחובר משתמש אחר.", "Not linked: a different user is signed in in this browser."],
   state: ["החיבור לא הושלם (הבקשה פגה או לא זוהתה). נסו שוב.", "Not linked (the request expired or was not recognised). Try again."],

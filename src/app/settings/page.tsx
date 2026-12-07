@@ -1,3 +1,4 @@
+import { reauthDeleteEnabled } from "@/lib/oauth/flow";
 import { requirePageViewer } from "@/lib/viewer";
 import { getDb, getVar } from "@/lib/cf";
 import { getActiveNutritionTarget, getOrCreateSettings } from "@/lib/db";
@@ -55,6 +56,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: { 
         pushConfigured={!!getVar("VAPID_PUBLIC_KEY") && !!getVar("VAPID_PRIVATE_KEY")}
         hasPassword={(pw?.n ?? 0) > 10}
         reauthProvider={ident?.provider ?? null}
+        reauthDeleteOn={reauthDeleteEnabled()}
       />
     </AppShell>
   );

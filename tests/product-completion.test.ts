@@ -310,3 +310,93 @@ describe("recipes structure inspection (read-only)", () => {
     expect(fs.readFileSync(path.join(dir, "recipes-abc.json"), "utf8")).toBe(before); // the local copy is never changed
   });
 });
+
+const D = await import("@/lib/coach/delivery-prefs");
+const T = await import("@/lib/time");
+describe("scheduled PULL delivery (FitPilot is the source of truth)", () => {
+  const P = "usr_pull";
+  const hmShift = (min: number) => { const m = (T.localMinutes(new Date(), "Asia/Jerusalem") + min + 1440) % 1440; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
+  let key = "";
+  const pull = async () => {
+    const r = await call("get_delivery_preferences", key);
+    if (r.status !== 200) console.log("DEBUG", r.status, await r.clone().text());
+    expect(r.status).toBe(200);
+    return ((await r.json()) as { data: Record<string, any> }).data;
+  };
+  beforeAll(async () => {
+    await db.prepare(`INSERT INTO users (id, email, password_hash) VALUES (?, 'pull@test', 'x')`).bind(P).run();
+    await db.prepare(`INSERT INTO user_profiles (user_id, onboarding_completed_at) VALUES (?, datetime('now'))`).bind(P).run();
+    await db.prepare(`INSERT OR IGNORE INTO user_settings (user_id) VALUES (?)`).bind(P).run();
+    await db.prepare(`UPDATE user_settings SET quiet_hours_start = ?, quiet_hours_end = ? WHERE user_id = ?`).bind(hmShift(120), hmShift(180), P).run(); // quiet later today, not now
+    for (const [i, k] of ["protein:pull-1", "water:pull-2", "nolog:pull-3", "workout:pull-4"].entries())
+      await db.prepare(`INSERT INTO coach_messages (id, user_id, role, kind, body, dedupe_key) VALUES (?, ?, 'coach', 'nudge', ?, ?)`).bind(`cmp${i}`, P, `כותרת ${i}\nגוף`, k).run();
+    const tok = await createToken(db, P, "Any assistant", ["read:coach", "report:delivery"], 30);
+    if (!tok.ok) throw new Error("token");
+    key = tok.token;
+  });
+
+  it("defaults: 10:30, 13:45, 20:45 in Asia/Jerusalem, up to 3 per pull — read from FitPilot, not from the assistant", async () => {
+    const d = await pull();
+    expect(d.pullTimes).toEqual(["10:30", "13:45", "20:45"]);
+    expect(d.timezone).toBe("Asia/Jerusalem");
+    expect(d.maxPerPull).toBe(3);
+    expect(d.deliverNow).toBe(true);
+    expect(d.pending).toHaveLength(3);
+    expect(d.pendingTotal).toBe(4);
+    expect(d.pending[0]).toMatchObject({ eventId: expect.any(String), topic: expect.any(String) });
+    expect(String(d.pending[0].expiresAt)).toContain("T23:59");
+    expect(d.protocol.join(" ")).toMatch(/ONLY|SUCCESSFUL/);
+  });
+
+  it("changing the schedule in FitPilot changes what every assistant reads", async () => {
+    await D.writeDeliveryPrefs(db, P, { pullTimes: ["21:00", "09:15"], maxPerPull: 2 });
+    const d = await pull();
+    expect(d.pullTimes).toEqual(["09:15", "21:00"]);
+    expect(d.pending).toHaveLength(2);
+    await D.writeDeliveryPrefs(db, P, { pullTimes: D.DEFAULT_PULL_TIMES, maxPerPull: 3 });
+    expect(() => D.deliveryPrefsSchema.parse({ ...D.DEFAULT_PREFS, pullTimes: ["25:00"] })).toThrow();
+  });
+
+  it("only a successful send is reported; an unreported (failed) send is offered again; reporting twice is harmless", async () => {
+    const first = await pull();
+    const sent = first.pending[0];
+    // send of pending[1] "failed" → not reported
+    expect((await call("report_delivery", key, { method: "POST", body: { topic: sent.topic, eventId: sent.eventId } })).status).toBe(201);
+    expect((await call("report_delivery", key, { method: "POST", body: { topic: sent.topic, eventId: sent.eventId } })).status).toBe(201); // retry after a lost answer
+    const second = await pull();
+    const ids = second.pending.map((m: { eventId: string }) => m.eventId);
+    expect(ids).not.toContain(sent.eventId);
+    expect(ids).toContain(first.pending[1].eventId);
+    expect(second.deliveredTodayEventIds).toContain(sent.eventId);
+  });
+
+  it("quiet hours (the existing setting) → deliverNow false and nothing to send", async () => {
+    await db.prepare(`UPDATE user_settings SET quiet_hours_start = ?, quiet_hours_end = ? WHERE user_id = ?`).bind(hmShift(-30), hmShift(30), P).run();
+    const d = await pull();
+    expect(d.quietNow).toBe(true);
+    expect(d.deliverNow).toBe(false);
+    expect(d.pending).toEqual([]);
+    expect(d.pendingTotal).toBeGreaterThan(0);
+    await db.prepare(`UPDATE user_settings SET quiet_hours_start = ?, quiet_hours_end = ? WHERE user_id = ?`).bind(hmShift(120), hmShift(180), P).run();
+  });
+
+  it("a quiet-day exception and switching delivery off both stop sending", async () => {
+    const today = T.localDate(new Date(), "Asia/Jerusalem");
+    await D.writeDeliveryPrefs(db, P, { quietExceptions: [{ date: today, allDay: true }] });
+    expect((await pull()).deliverNow).toBe(false);
+    await D.writeDeliveryPrefs(db, P, { quietExceptions: [], enabled: false });
+    expect((await pull()).deliverNow).toBe(false);
+    await D.writeDeliveryPrefs(db, P, { enabled: true });
+    expect((await pull()).deliverNow).toBe(true);
+  });
+
+  it("next pull and safe parsing", () => {
+    const p = D.parsePrefs(null);
+    const at = (iso: string) => D.nextPull(new Date(iso), "Asia/Jerusalem", p);
+    expect(at("2026-12-07T08:00:00Z")).toEqual({ date: "2026-12-07", time: "10:30" }); // 10:00 local
+    expect(at("2026-12-07T12:00:00Z")).toEqual({ date: "2026-12-07", time: "20:45" }); // 14:00 local
+    expect(at("2026-12-07T19:00:00Z")).toEqual({ date: "2026-12-08", time: "10:30" }); // 21:00 local
+    expect(D.parsePrefs("{broken")).toEqual(D.DEFAULT_PREFS);
+    expect(D.parsePrefs(JSON.stringify({ pullTimes: ["13:45", "10:30", "10:30"] })).pullTimes).toEqual(["10:30", "13:45"]);
+  });
+});

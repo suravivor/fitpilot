@@ -183,8 +183,7 @@ describe("sign-up with Google through the real routes", () => {
       expect((await googleRoundTrip("reauth", "g-sub-100", { auth_time: now() - 5 }, { cookie: "other" })).landed.search).toContain("oauth=state");
       expect((await googleRoundTrip("reauth", "g-sub-100", { auth_time: now() - 5 }, { cookie: null })).landed.search).toContain("oauth=state");
       const first = await googleRoundTrip("reauth", "g-sub-100", { auth_time: now() - 5 });
-      const st = new URLSearchParams(first.landed.hash.slice(1)).get("reauth");
-      expect(st).toBeTruthy();
+      expect(first.landed.search).toBe("?reauth=checked_ok"); // the genuine state passes (deletion switch is off)
     });
 
     it.each([
@@ -199,7 +198,20 @@ describe("sign-up with Google through the real routes", () => {
       expect(r.landed.hash).not.toContain("reauth="); // no ticket issued
     });
 
-    it("accepted: a fresh auth_time (5 s) of the linked identity → a single-use deletion ticket that cannot sign in", async () => {
+    it("while the switch is OFF (default): a valid re-verification is only a check — no ticket, and nothing can delete", async () => {
+      delete vars.GOOGLE_REAUTH_DELETE;
+      session = newUser;
+      const r = await googleRoundTrip("reauth", "g-sub-100", { auth_time: now() - 5 });
+      expect(r.landed.pathname + r.landed.search).toBe("/settings?reauth=checked_ok");
+      expect(r.landed.hash).not.toContain("reauth=");
+      const d = await del({ reauth: "anything", confirm: "DELETE" });
+      expect(d.status).toBe(403);
+      expect(((await d.json()) as { error?: string; code?: string }).error ?? "").toBe("DELETE_UNAVAILABLE");
+      expect(await db.prepare(`SELECT 1 FROM users WHERE id = ?`).bind(newUser).first()).not.toBeNull();
+    });
+
+    it("accepted (switch ON): a fresh auth_time (5 s) of the linked identity → a single-use deletion ticket that cannot sign in", async () => {
+      vars.GOOGLE_REAUTH_DELETE = "on";
       session = newUser;
       const r = await googleRoundTrip("reauth", "g-sub-100", { auth_time: now() - 5 });
       expect(r.landed.pathname).toBe("/settings");
@@ -212,6 +224,7 @@ describe("sign-up with Google through the real routes", () => {
       expect((await del({ reauth: ticket, confirm: "DELETE" })).status).toBe(200);
       expect(await db.prepare(`SELECT 1 FROM users WHERE id = ?`).bind(newUser).first()).toBeNull();
       expect((await db.prepare(`SELECT COUNT(*) AS n FROM auth_identities WHERE subject = 'g-sub-100'`).first<{ n: number }>())!.n).toBe(0);
+      delete vars.GOOGLE_REAUTH_DELETE;
     });
 
     it("a sign-in ticket cannot delete an account", async () => {
@@ -220,6 +233,59 @@ describe("sign-up with Google through the real routes", () => {
       session = (await db.prepare(`SELECT user_id FROM auth_identities WHERE subject = 'g-sub-500'`).first<{ user_id: string }>())!.user_id;
       expect((await del({ reauth: t, confirm: "DELETE" })).status).toBe(403);
     });
+  });
+});
+
+describe("bypass paths (found in the 7.12 release check) are closed", () => {
+  let victim = "";
+  beforeAll(async () => {
+    const r = await googleRoundTrip("signup", "victim-sub", { email: "victim@gmail.com" });
+    victim = (await consumeTicket(db, new URLSearchParams(r.landed.hash.slice(1)).get("t")!))!;
+  });
+  const ids = async (u: string) => (await db.prepare(`SELECT provider, subject FROM auth_identities WHERE user_id = ? ORDER BY provider`).bind(u).all<{ provider: string; subject: string }>()).results;
+
+  it("a session alone cannot swap the Google identity of an account without a password", async () => {
+    session = victim;
+    const link = await googleRoundTrip("link", "attacker-sub", { email: "attacker@gmail.com" });
+    expect(link.landed.pathname + link.landed.search).toBe("/settings?signin=identity_locked");
+    expect(await ids(victim)).toEqual([{ provider: "google", subject: "victim-sub" }]);
+  });
+
+  it("…nor remove it (even when another sign-in method exists), to replace it afterwards", async () => {
+    const { unlinkIdentity } = await import("@/lib/oauth/flow");
+    await db.prepare(`INSERT INTO auth_identities (id, user_id, provider, subject, email) VALUES ('aid_apple_v', ?, 'apple', 'apple-v', 'v@privaterelay.appleid.com')`).bind(victim).run();
+    const g = (await db.prepare(`SELECT id FROM auth_identities WHERE user_id = ? AND provider = 'google'`).bind(victim).first<{ id: string }>())!.id;
+    expect(await unlinkIdentity(db, victim, g)).toBe("last_method");
+    expect((await ids(victim)).map((x) => x.subject)).toEqual(["apple-v", "victim-sub"]);
+    await db.prepare(`DELETE FROM auth_identities WHERE id = 'aid_apple_v'`).run();
+  });
+
+  it("the full attack from the audit ends with nothing deleted, even with deletion switched ON", async () => {
+    vars.GOOGLE_REAUTH_DELETE = "on";
+    try {
+      session = victim;
+      await googleRoundTrip("link", "attacker-sub", { email: "attacker@gmail.com" });
+      const r = await googleRoundTrip("reauth", "attacker-sub", { auth_time: now() - 5 });
+      expect(r.landed.search).toBe("?reauth=reauth_mismatch");
+      expect(r.landed.hash).not.toContain("reauth=");
+      expect(await db.prepare(`SELECT 1 FROM users WHERE id = ?`).bind(victim).first()).not.toBeNull();
+    } finally {
+      delete vars.GOOGLE_REAUTH_DELETE;
+    }
+  });
+
+  it("accounts WITH a password are unchanged: linking another Google replaces the link, and deletion by password works", async () => {
+    const { hashPasswordWith } = await import("@/lib/password");
+    const hash = await hashPasswordWith("correct horse battery", "test-pepper-0123456789abcdef0123456789", 50000);
+    await db.prepare(`INSERT INTO users (id, email, password_hash) VALUES ('pwx', 'pwx@test', ?)`).bind(hash).run();
+    await db.prepare(`INSERT INTO user_profiles (user_id) VALUES ('pwx')`).run();
+    session = "pwx";
+    expect((await googleRoundTrip("link", "pwx-g1", { email: "pwx1@gmail.com" })).landed.search).toBe("?signin=linked-google");
+    expect((await googleRoundTrip("link", "pwx-g2", { email: "pwx2@gmail.com" })).landed.search).toBe("?signin=linked-google");
+    expect((await ids("pwx")).map((x) => x.subject)).toEqual(["pwx-g2"]);
+    expect((await del({ password: "wrong password!", confirm: "DELETE" })).status).toBe(403);
+    expect((await del({ password: "correct horse battery", confirm: "DELETE" })).status).toBe(200);
+    expect(await db.prepare(`SELECT 1 FROM users WHERE id = 'pwx'`).first()).toBeNull();
   });
 });
 

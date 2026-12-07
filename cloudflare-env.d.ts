@@ -30,6 +30,8 @@ interface CloudflareEnv {
   /** Sign in with Google (link to an existing account). Optional — the buttons stay hidden until both are set. */
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
+  /** "on" only after the Google project sends auth_time (In production + Verified + Session age claims). Default: off. */
+  GOOGLE_REAUTH_DELETE?: string;
   /** Sign in with Apple. Services ID, Team ID, Key ID and the .p8 private key (PEM). Optional. */
   APPLE_SERVICES_ID?: string;
   APPLE_TEAM_ID?: string;
