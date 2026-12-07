@@ -35,7 +35,7 @@ async function nonceFor(state: string) {
   return (await db.prepare(`SELECT nonce FROM oauth_states WHERE state = ?`).bind(state).first<{ nonce: string }>())!.nonce;
 }
 /** Runs start + callback for one provider identity. */
-async function flow(mode: "link" | "login", userId: string | null, sub: string, extra: Record<string, unknown> = {}, opts: { sessionUserId?: string | null; cookie?: string | null } = {}) {
+async function flow(mode: "link" | "login" | "signup", userId: string | null, sub: string, extra: Record<string, unknown> = {}, opts: { sessionUserId?: string | null; cookie?: string | null } = {}) {
   const { state, url } = await startFlow(db, "google", mode, userId, ORIGIN, cfg);
   const nonce = await nonceFor(state);
   const f = fakeProvider(async (n) => idToken({ iss: "https://accounts.google.com", aud: cfg.clientId, sub, exp: now() + 600, iat: now(), nonce: n, email: "dana@example.com", email_verified: true, ...extra }), () => nonce);
@@ -115,10 +115,10 @@ describe("linking to an existing account", () => {
     expect(await consumeTicket(db, "made-up")).toBeNull();
   });
 
-  it("an unknown identity never creates a user and is never matched by e-mail (u3 has the same address)", async () => {
+  it("an unknown identity with a taken e-mail creates nothing and is never matched by e-mail (u3 has the same address)", async () => {
     const users = await count(`SELECT COUNT(*) AS n FROM users`);
     const { r } = await flow("login", null, "google-sub-unknown");
-    expect(r).toEqual({ kind: "error", mode: "login", code: "not_linked" });
+    expect(r).toEqual({ kind: "error", mode: "login", code: "signup_unavailable" });
     expect(await count(`SELECT COUNT(*) AS n FROM users`)).toBe(users);
     expect(await listIdentities(db, "u3")).toEqual([]);
   });
@@ -157,5 +157,60 @@ describe("linking to an existing account", () => {
     await flow("link", "u4", "g-only", {}, { sessionUserId: "u4" }); // u4 has no password
     const [only] = await listIdentities(db, "u4");
     expect(await unlinkIdentity(db, "u4", only.id)).toBe("last_method");
+  });
+});
+
+describe("sign-up with Google (new users)", () => {
+  it("opens a new password-less account for a verified, unused e-mail and sends it to onboarding", async () => {
+    const users = await count(`SELECT COUNT(*) AS n FROM users`);
+    const { r } = await flow("signup", null, "google-new-1", { email: "New.User@Example.com" });
+    expect(r.kind).toBe("login");
+    expect((r as { created: boolean }).created).toBe(true);
+    const uid = await consumeTicket(db, (r as { ticket: string }).ticket);
+    const u = await db.prepare(`SELECT email, password_hash FROM users WHERE id = ?`).bind(uid).first<{ email: string; password_hash: string }>();
+    expect(u).toEqual({ email: "new.user@example.com", password_hash: "" });
+    expect(await count(`SELECT COUNT(*) AS n FROM user_profiles WHERE user_id = '${uid}'`)).toBe(1);
+    expect((await listIdentities(db, uid!)).map((i) => i.provider)).toEqual(["google"]);
+    expect(await count(`SELECT COUNT(*) AS n FROM users`)).toBe(users + 1);
+  });
+
+  it("the same Google identity signs in again to the same account (sub is the identity, not the e-mail)", async () => {
+    const before = await count(`SELECT COUNT(*) AS n FROM users`);
+    const { r } = await flow("login", null, "google-new-1", { email: "changed@example.com" });
+    expect((r as { created: boolean }).created).toBe(false);
+    const uid = await consumeTicket(db, (r as { ticket: string }).ticket);
+    expect((await db.prepare(`SELECT email FROM users WHERE id = ?`).bind(uid).first<{ email: string }>())!.email).toBe("new.user@example.com");
+    expect(await count(`SELECT COUNT(*) AS n FROM users`)).toBe(before);
+  });
+
+  it("refuses with ONE code for unverified, missing or already-registered e-mails (no disclosure, no link)", async () => {
+    const before = await count(`SELECT COUNT(*) AS n FROM users`);
+    const u1Links = await count(`SELECT COUNT(*) AS n FROM auth_identities WHERE user_id = 'u1'`);
+    const a = await flow("signup", null, "g-unverified", { email: "fresh1@example.com", email_verified: false });
+    const b = await flow("signup", null, "g-noemail", { email: undefined });
+    const c = await flow("signup", null, "g-taken", { email: "U1@T" }); // u1's address, other case
+    for (const x of [a.r, b.r, c.r]) expect(x).toEqual({ kind: "error", mode: "signup", code: "signup_unavailable" });
+    expect(await count(`SELECT COUNT(*) AS n FROM users`)).toBe(before);
+    expect(await count(`SELECT COUNT(*) AS n FROM auth_identities WHERE user_id = 'u1'`)).toBe(u1Links); // nothing linked to u1
+    expect(await count(`SELECT COUNT(*) AS n FROM auth_identities WHERE subject IN ('g-unverified','g-noemail','g-taken')`)).toBe(0);
+  });
+
+  it("accepts email_verified as the string \"true\" (Google sometimes sends it so)", async () => {
+    const { r } = await flow("signup", null, "g-strtrue", { email: "str@example.com", email_verified: "true" });
+    expect((r as { created: boolean }).created).toBe(true);
+  });
+
+  it("a double click (two flows for one new identity) ends in ONE account", async () => {
+    const { createFromIdentity } = await import("@/lib/oauth/flow");
+    const claims = { iss: "x", aud: "x", exp: 0, sub: "g-race", email: "race@example.com", email_verified: true };
+    const [x, y] = await Promise.all([createFromIdentity(db, "google", claims, "race@example.com", false), createFromIdentity(db, "google", claims, "race@example.com", false)]);
+    expect(x && y && x.userId === y.userId).toBe(true);
+    expect(await count(`SELECT COUNT(*) AS n FROM users WHERE email = 'race@example.com'`)).toBe(1);
+  });
+
+  it("a password-less account can never be signed into with a password", async () => {
+    const { verifyPasswordWith } = await import("@/lib/password");
+    const r = await verifyPasswordWith("anything-at-all", "", "pepper-for-test-0123456789abcdef");
+    expect(r.ok).toBe(false);
   });
 });

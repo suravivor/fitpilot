@@ -6,11 +6,13 @@ import { signIn } from "next-auth/react";
 export default function OAuthFinish() {
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    const t = new URLSearchParams(window.location.hash.slice(1)).get("t");
+    const h = new URLSearchParams(window.location.hash.slice(1));
+    const t = h.get("t");
+    const fresh = h.get("new") === "1"; // a new account goes straight to onboarding
     history.replaceState(null, "", "/login/oauth"); // drop the ticket from the address bar
     if (!t) { setFailed(true); return; }
     signIn("oauth-ticket", { ticket: t, redirect: false }).then((r) => {
-      if (r?.ok && !r.error) window.location.replace("/");
+      if (r?.ok && !r.error) window.location.replace(fresh ? "/onboarding" : "/");
       else setFailed(true);
     });
   }, []);

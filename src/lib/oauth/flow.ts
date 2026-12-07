@@ -1,6 +1,13 @@
-// Sign in with Google / Apple — ONLY as an extra way into an EXISTING FitPilot account.
+// Sign in / sign up with Google, and Google / Apple as an extra way into an existing FitPilot account.
 //
 // Rules (security):
+//  • New accounts (Google only — "המשך עם Google"): created only for an identity that is not linked yet, whose
+//    e-mail Google reports as verified, and whose e-mail does not belong to any FitPilot account. Such an account
+//    has no password (password_hash = '' never verifies). The provider "sub" is the identity, never the e-mail.
+//  • E-mail collision → nothing is created and nothing is linked. The user sees ONE fixed message for every
+//    refusal (unverified, missing or taken e-mail), so the page never reveals whether an address is registered.
+//  • Creation is one D1 batch (users + user_profiles + auth_identities): all or nothing. UNIQUE(provider, subject)
+//    and UNIQUE(users.email) settle a double click / two tabs: the loser signs in to the winner's account.
 //  • Linking happens only from Settings, by a signed-in user. The provider identity (provider + "sub") is stored;
 //    the e-mail is never used to find or merge accounts (no takeover through a matching address).
 //  • Signing in with a provider works only for an identity that was linked before. An unknown identity never
@@ -15,7 +22,7 @@ import { getVar } from "@/lib/cf";
 import { randomToken, sha256b64url, signEs256, verifyIdToken, type IdClaims, type Jwks } from "./jwt";
 
 export type Provider = "google" | "apple";
-export type Mode = "link" | "login";
+export type Mode = "link" | "login" | "signup";
 export const PROVIDERS: Provider[] = ["google", "apple"];
 export const STATE_TTL_SEC = 600;
 export const TICKET_TTL_SEC = 120;
@@ -28,6 +35,8 @@ interface ProviderDef {
   scope: string;
   pkce: boolean;
   formPost: boolean;
+  /** May create a new FitPilot account for an unknown identity. */
+  signup: boolean;
 }
 export const DEFS: Record<Provider, ProviderDef> = {
   google: {
@@ -38,6 +47,7 @@ export const DEFS: Record<Provider, ProviderDef> = {
     scope: "openid email",
     pkce: true,
     formPost: false,
+    signup: true,
   },
   apple: {
     authUrl: "https://appleid.apple.com/auth/authorize",
@@ -47,6 +57,7 @@ export const DEFS: Record<Provider, ProviderDef> = {
     scope: "email", // Apple requires response_mode=form_post when any scope is requested
     pkce: false,
     formPost: true,
+    signup: false, // Apple: link-only (private relay addresses, and no Apple keys configured)
   },
 };
 
@@ -80,6 +91,8 @@ export function isProvider(p: string): p is Provider {
   return (PROVIDERS as string[]).includes(p);
 }
 
+export const canSignup = (p: Provider) => DEFS[p].signup;
+
 export const redirectUri = (origin: string, p: Provider) => `${origin}/api/oauth/${p}/callback`;
 
 // ───────────────────────── start
@@ -111,8 +124,8 @@ export async function startFlow(
 // ───────────────────────── callback
 export type CallbackResult =
   | { kind: "linked"; provider: Provider }
-  | { kind: "login"; provider: Provider; ticket: string }
-  | { kind: "error"; mode: Mode | null; code: "state" | "expired" | "provider" | "token" | "not_linked" | "linked_elsewhere" | "session_mismatch" };
+  | { kind: "login"; provider: Provider; ticket: string; created: boolean }
+  | { kind: "error"; mode: Mode | null; code: "state" | "expired" | "provider" | "token" | "not_linked" | "signup_unavailable" | "linked_elsewhere" | "session_mismatch" };
 
 export async function handleCallback(
   db: D1Database,
@@ -168,10 +181,45 @@ export async function handleCallback(
     return { kind: "linked", provider: p };
   }
 
-  // 3b. Sign in — only an identity that was linked before. Never create, never match by e-mail.
-  if (!existing) return { kind: "error", mode, code: "not_linked" };
-  await db.prepare(`UPDATE auth_identities SET last_login_at = datetime('now') WHERE id = ?`).bind(existing.id).run();
-  return { kind: "login", provider: p, ticket: await issueTicket(db, existing.user_id, p) };
+  // 3b. Sign in with an identity that was linked (or created) before. Never matched by e-mail.
+  if (existing) {
+    await db.prepare(`UPDATE auth_identities SET last_login_at = datetime('now') WHERE id = ?`).bind(existing.id).run();
+    return { kind: "login", provider: p, ticket: await issueTicket(db, existing.user_id, p), created: false };
+  }
+  // 3c. Unknown identity: Apple stays link-only; Google may open a new account.
+  if (!DEFS[p].signup) return { kind: "error", mode, code: "not_linked" };
+  const made = await createFromIdentity(db, p, claims, email, isPrivate);
+  if (!made) return { kind: "error", mode, code: "signup_unavailable" };
+  return { kind: "login", provider: p, ticket: await issueTicket(db, made.userId, p), created: made.created };
+}
+
+/** Exported for tests. Returns null when no account may be opened (one reason for the caller: never disclosed). */
+export async function createFromIdentity(
+  db: D1Database,
+  p: Provider,
+  claims: IdClaims,
+  email: string | null,
+  isPrivate: boolean
+): Promise<{ userId: string; created: boolean } | null> {
+  const verified = claims.email_verified === true || claims.email_verified === "true";
+  const norm = email?.toLowerCase().trim() ?? "";
+  if (!verified || !norm || !norm.includes("@") || isPrivate) return null;
+  // Taken address → refuse. No link, no hint (the caller shows the same text as for every other refusal).
+  const taken = await db.prepare(`SELECT 1 AS x FROM users WHERE lower(email) = ?`).bind(norm).first();
+  if (taken) return null;
+  const userId = newId("usr");
+  try {
+    await db.batch([
+      db.prepare(`INSERT INTO users (id, email, password_hash, locale) VALUES (?, ?, '', 'he')`).bind(userId, norm),
+      db.prepare(`INSERT INTO user_profiles (user_id) VALUES (?)`).bind(userId),
+      db.prepare(`INSERT INTO auth_identities (id, user_id, provider, subject, email, email_is_private, last_login_at) VALUES (?, ?, ?, ?, ?, 0, datetime('now'))`).bind(newId("aid"), userId, p, claims.sub, norm),
+    ]);
+    return { userId, created: true };
+  } catch {
+    // Lost a race: the same identity was created a moment ago (double click / two tabs) → sign in to it.
+    const again = await db.prepare(`SELECT user_id FROM auth_identities WHERE provider = ? AND subject = ?`).bind(p, claims.sub).first<{ user_id: string }>();
+    return again ? { userId: again.user_id, created: false } : null;
+  }
 }
 
 // ───────────────────────── tickets (callback → NextAuth session)

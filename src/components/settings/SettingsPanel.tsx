@@ -53,6 +53,7 @@ export default function SettingsPanel({
   memory: initialMemory,
   notifications,
   pushConfigured,
+  hasPassword = true,
 }: {
   lang: Lang;
   name: string;
@@ -62,6 +63,8 @@ export default function SettingsPanel({
   memory: MemoryItem[];
   notifications: Array<{ id: string; title: string; status: string; created_at: string }>;
   pushConfigured: boolean;
+  /** false for accounts opened with Google: deletion is confirmed by typing the e-mail instead. */
+  hasPassword?: boolean;
 }) {
   const router = useRouter();
   const [s, setS] = useState(settings);
@@ -399,15 +402,19 @@ export default function SettingsPanel({
 
       <Sheet open={del} onClose={() => setDel(false)} title={L(lang, "מחיקת חשבון", "Delete account")} closeLabel={L(lang, "סגירה", "Close")}>
         <p className="text-sm leading-relaxed">{L(lang, "כל הנתונים יימחקו לצמיתות: ארוחות, תמונות, אימונים, שקילות והשיחות עם המאמן. אי אפשר לשחזר.", "Everything is permanently deleted: meals, photos, workouts, weigh-ins and coach chats. This can't be undone.")}</p>
-        <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder={L(lang, "הסיסמה שלך לאישור", "Your password to confirm")} className="mt-4 h-12 w-full rounded-[14px] border border-line bg-paper px-3" />
+        {hasPassword ? (
+          <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder={L(lang, "הסיסמה שלך לאישור", "Your password to confirm")} className="mt-4 h-12 w-full rounded-[14px] border border-line bg-paper px-3" />
+        ) : (
+          <input type="email" dir="ltr" value={pw} onChange={(e) => setPw(e.target.value)} placeholder={L(lang, "הקלד/י את כתובת האימייל של החשבון לאישור", "Type the account e-mail to confirm")} className="mt-4 h-12 w-full rounded-[14px] border border-line bg-paper px-3" />
+        )}
         <Button
           variant="danger"
           size="lg"
           className="mt-4 w-full"
           disabled={!pw}
           onClick={async () => {
-            const r = await fetch("/api/account", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: pw, confirm: "DELETE" }) });
-            if (r.status === 403) return toast(L(lang, "סיסמה שגויה", "Wrong password"), "error");
+            const r = await fetch("/api/account", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify(hasPassword ? { password: pw, confirm: "DELETE" } : { email: pw, confirm: "DELETE" }) });
+            if (r.status === 403) return toast(hasPassword ? L(lang, "סיסמה שגויה", "Wrong password") : L(lang, "האימייל לא תואם לחשבון", "E-mail doesn't match the account"), "error");
             if (r.status === 429) return toast(L(lang, "יותר מדי ניסיונות. נסה שוב בעוד 15 דקות.", "Too many attempts. Try again in 15 minutes."), "error");
             if (!r.ok) return toast(L(lang, "המחיקה נכשלה", "Delete failed"), "error");
             await signOut({ callbackUrl: "/signup" });

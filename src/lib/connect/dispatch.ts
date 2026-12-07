@@ -8,6 +8,9 @@ import { authenticate, consumeRate, hasScope, markUsedStatement } from "./auth";
 import { auditStatement } from "./audit";
 import { cerror, cjson, ctext } from "./http";
 import { makeCtx } from "./context";
+import { BRIEFING_VERSION } from "./guidance";
+import { topicOf } from "@/lib/coach/coordination";
+import { markChannel, respond } from "@/lib/coach/learning";
 import { ALL_READ_TOOLS, PROPOSE_TOOLS, REPORT_TOOLS } from "./registry";
 import { createProposal, ProposalValidationError, publicProposal } from "./proposals";
 import { notifyProposal } from "./notify";
@@ -61,7 +64,7 @@ export async function handleTool(req: Request, name: string): Promise<Response> 
       const res =
         url.searchParams.get("format") === "text" && read.text
           ? ctext((read.text as (d: unknown) => string)(data))
-          : cjson({ ok: true, tool: name, asOf: ctx.now.toISOString(), timezone: viewer.tz, data });
+          : cjson({ ok: true, tool: name, asOf: ctx.now.toISOString(), timezone: viewer.tz, briefingVersion: BRIEFING_VERSION, data }, 200, { "x-fitpilot-briefing-version": BRIEFING_VERSION });
       // Success: audit + "last successful use" in one batch (one D1 subrequest).
       await db.batch([auditStatement(db, { ...base, kind: "read", status: "ok" }), markUsedStatement(db, token.id)]);
       return withDebug(res);
@@ -72,9 +75,16 @@ export async function handleTool(req: Request, name: string): Promise<Response> 
       const body = await req.json().catch(() => null);
       const parsed = report.input.safeParse(body);
       if (!parsed.success) return withDebug(cerror("VALIDATION", 400, { issues: parsed.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })) }));
-      const d = parsed.data as { topic: string; channel: string };
-      await db.batch([auditStatement(db, { ...base, kind: "delivery", status: "ok", detail: `${d.topic} via ${d.channel}` }), markUsedStatement(db, token.id)]);
-      return withDebug(cjson({ ok: true, recorded: { topic: d.topic, channel: d.channel } }, 201));
+      const d = parsed.data as { topic: string; channel: string; eventId?: string; outcome?: "accepted" | "rejected" };
+      // An event id must belong to this user's own coach events (never another user's).
+      const topic = d.eventId ? topicOf(d.eventId) ?? d.topic : d.topic;
+      await db.batch([auditStatement(db, { ...base, kind: "delivery", status: "ok", detail: `${topic} via ${d.channel}${d.eventId ? ` eid=${d.eventId}` : ""}` }), markUsedStatement(db, token.id)]);
+      let recommendation: string | null = null;
+      if (d.eventId) {
+        await markChannel(db, viewer.userId, d.eventId, "assistant");
+        if (d.outcome) recommendation = await respond(db, viewer.userId, { eventId: d.eventId }, d.outcome === "accepted" ? "accept" : "reject");
+      }
+      return withDebug(cjson({ ok: true, briefingVersion: BRIEFING_VERSION, recorded: { topic, channel: d.channel, eventId: d.eventId ?? null, recommendation } }, 201));
     }
 
     // ---- propose ----

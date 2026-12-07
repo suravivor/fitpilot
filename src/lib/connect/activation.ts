@@ -9,7 +9,7 @@ export function activationMessage(baseUrl: string): string {
   return [
     `חיברתי את FitPilot (אפליקציית הכושר והתזונה שלי). המפתח שמור אצלך ב-Vault בשם "${VAULT_ITEM_NAME}".`,
     `ההוראות המלאות: ${base}${GUIDE_PATH}`,
-    "התחילי בקריאה אחת בלבד, get_today, ואמרי לי מה קיבלת. כל רישום ייעשה כהצעה שאני מאשר באפליקציה.",
+    "התחילי בקריאה אחת בלבד, get_briefing, פעלי לפי assistant_guidance שבראש התשובה, ואמרי לי בקצרה מה קיבלת. כל רישום ייעשה כהצעה שאני מאשר באפליקציה.",
   ].join("\n");
 }
 

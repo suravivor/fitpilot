@@ -7,7 +7,11 @@ import { DELETE_MAX_FAILURES, isLimited, recordFailure } from "@/lib/ratelimit";
 
 export const runtime = "edge";
 
-const schema = z.object({ password: z.string().min(1).max(200), confirm: z.literal("DELETE") });
+// Password accounts confirm with the password. Accounts opened with Google have no password: they confirm by
+// typing the account's own e-mail (the session already proves who they are; this guards against a mis-tap).
+const schema = z.object({ password: z.string().max(200).optional(), email: z.string().max(254).optional(), confirm: z.literal("DELETE") });
+
+const hasPassword = (hash: string | null | undefined) => !!hash && hash.length > 10;
 
 /**
  * Permanently deletes the account: photos in R2 first, then the user row
@@ -18,8 +22,13 @@ export const DELETE = withViewer(async ({ viewer, req }) => {
   const db = getDb();
   const limits = [{ key: `del:${viewer.userId}`, max: DELETE_MAX_FAILURES }];
   if (await isLimited(db, limits)) return fail("TOO_MANY_ATTEMPTS", 429);
-  const row = await db.prepare(`SELECT password_hash FROM users WHERE id = ?`).bind(viewer.userId).first<{ password_hash: string }>();
-  if (!row || !(await verifyPassword(b.password, row.password_hash)).ok) {
+  const row = await db.prepare(`SELECT email, password_hash FROM users WHERE id = ?`).bind(viewer.userId).first<{ email: string; password_hash: string }>();
+  const confirmed = !row
+    ? false
+    : hasPassword(row.password_hash)
+      ? !!b.password && (await verifyPassword(b.password, row.password_hash)).ok
+      : !!b.email && b.email.toLowerCase().trim() === row.email.toLowerCase();
+  if (!confirmed) {
     await recordFailure(db, limits);
     return fail("WRONG_PASSWORD", 403);
   }

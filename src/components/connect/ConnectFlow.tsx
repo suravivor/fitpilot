@@ -8,6 +8,7 @@ import Link from "next/link";
 import { Button } from "../ui/Button";
 import { toast } from "../ui/Toast";
 import { activationMessage, whatsappLink, VAULT_ITEM_NAME, GUIDE_PATH } from "@/lib/connect/activation";
+import { USER_CLARIFICATIONS } from "@/lib/connect/guidance";
 
 export type ConnStatus = "waiting" | "verified" | "expired" | "revoked";
 type State = { status: ConnStatus; lastUsedAt: string | null; createdAt: string; missingScope: string | null };
@@ -259,6 +260,9 @@ export default function ConnectFlow({
       <p className="mb-4 text-sm text-muted">
         Instinct תוכל לראות את הנתונים שלך ולהציע רישומים. שום דבר לא נשמר עד שתאשרו אותו כאן. כשתי דקות, ופעולה ידנית אחת: שמירת מפתח ב-Vault.
       </p>
+      <ul className="mb-4 list-disc space-y-1 ps-5 text-xs text-muted" data-testid="connect-clarifications">
+        {USER_CLARIFICATIONS.map((c) => <li key={c}>{c}</li>)}
+      </ul>
       <Button onClick={create} disabled={busy} className="w-full" data-testid="connect-instinct">
         <KeyRound size={18} /> {hasVerified ? "חיבור Instinct נוסף" : "חיבור Instinct"}
       </Button>

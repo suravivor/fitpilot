@@ -32,8 +32,17 @@ export const REPORT_TOOLS: ReportTool[] = [
     name: "report_delivery",
     scope: "report:delivery",
     method: "POST",
-    summary: "Record that you already delivered a reminder/recommendation to the user (e.g. on WhatsApp) so FitPilot's coach does not repeat it today. Logs a coordination record only; changes no user data.",
-    input: z.object({ topic: z.enum(DELIVERY_TOPICS), channel: z.enum(["whatsapp", "other"]).default("whatsapp") }).strict(),
+    summary: "Record that you already delivered a reminder/recommendation to the user (e.g. on WhatsApp) so FitPilot's coach does not repeat it — by topic for today, and exactly by eventId when you have one. Optionally pass the user's answer (outcome accepted|rejected). Changes no diary data.",
+    input: z
+      .object({
+        topic: z.enum([...DELIVERY_TOPICS, "recommendation"] as [string, ...string[]]),
+        channel: z.enum(["whatsapp", "other"]).default("whatsapp"),
+        // The coach event's id from coordination.toDeliver / coordination.recommendations (shared with app and Push).
+        eventId: z.string().trim().min(3).max(80).regex(/^[a-z_]+:[A-Za-z0-9:_-]+$/).optional(),
+        // The user's answer to a recommendation. "done" is never self-reported: FitPilot measures it from the data.
+        outcome: z.enum(["accepted", "rejected"]).optional(),
+      })
+      .strict(),
   },
 ];
 

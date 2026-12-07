@@ -27,6 +27,8 @@ import { defaultSlotFor } from "../repo/meals";
 import { daysBetween, hmToMinutes, inWindow, localDate, sqlTime, weekStart } from "../time";
 import { lifeCoachState, type LifeCoachState } from "./lifecoach";
 import { sendPush, type VapidKeys } from "../push/webpush";
+import { evaluateOpen, learningState, markChannel, recommendationFor, recordRecommendation } from "./learning";
+import { topicOf } from "./coordination";
 
 export async function buildExtras(db: D1Database, s: Snapshot): Promise<Extras> {
   const [foods, pending, checkin] = await Promise.all([
@@ -166,8 +168,11 @@ export async function deliverDue(db: D1Database, s: Snapshot, x: Extras, opts: {
   const report: RunReport = { userId: s.userId, generated: [], pushed: [], skipped: [] };
   if (s.settings.proactive_coaching_enabled !== 1) return report;
 
+  // Learning coach: first close what the user's data already answers, then learn from the last 4 weeks.
+  await evaluateOpen(db, s);
   const events = evaluateNudges(s, x);
   if (!events.length) return report;
+  const learned = await learningState(db, s.userId, s.today);
 
   const quietStart = hmToMinutes(s.settings.quiet_hours_start, 22 * 60);
   const quietEnd = hmToMinutes(s.settings.quiet_hours_end, 7 * 60);
@@ -190,12 +195,19 @@ export async function deliverDue(db: D1Database, s: Snapshot, x: Extras, opts: {
       report.skipped.push({ key: e.dedupeKey, reason: "delivered_by_assistant" });
       continue;
     }
-    const msg = await addMessage(db, s.userId, { role: "coach", kind: e.kind, body: `${e.title}\n${e.body}`, data: { ...e.data, url: e.url }, dedupeKey: e.dedupeKey });
+    const topic = topicOf(e.dedupeKey);
+    if (topic && (learned.paused as string[]).includes(topic)) {
+      report.skipped.push({ key: e.dedupeKey, reason: "learned_paused" });
+      continue;
+    }
+    const msg = await addMessage(db, s.userId, { role: "coach", kind: e.kind, body: `${e.title}\n${e.body}`, data: { ...e.data, url: e.url, eventId: e.dedupeKey }, dedupeKey: e.dedupeKey });
     if (!msg) {
       report.skipped.push({ key: e.dedupeKey, reason: "already_delivered" });
       continue;
     }
     report.generated.push(e.dedupeKey);
+    const rec = recommendationFor(e, s);
+    if (rec) await recordRecommendation(db, s.userId, e.dedupeKey, rec, s.today);
 
     if (!opts.push) continue;
     const reason = !keys
@@ -208,6 +220,8 @@ export async function deliverDue(db: D1Database, s: Snapshot, x: Extras, opts: {
       ? "assistant_channel"
       : e.priority < minPriority
       ? "low_engagement"
+      : topic && (learned.pushOff as string[]).includes(topic)
+      ? "learned_low_follow"
       : quiet
       ? "quiet_hours"
       : pushedThisRun
@@ -240,13 +254,15 @@ export async function deliverDue(db: D1Database, s: Snapshot, x: Extras, opts: {
     let anyOk = false;
     let lastErr: string | null = null;
     for (const sub of subs) {
-      const r = await sendPush(sub, { title: lock.title, body: lock.body, url: e.url, tag: e.kind }, keys!);
+      // nid: lets the service worker report "opened"; eid: the event id shared with the app and the assistant.
+      const r = await sendPush(sub, { title: lock.title, body: lock.body, url: e.url, tag: e.kind, nid: notifId, eid: e.dedupeKey }, keys!);
       await markPushResult(db, sub.id, r.ok, r.gone);
       if (r.ok) anyOk = true;
       else lastErr = r.error ?? `HTTP ${r.status}`;
     }
     await setNotificationStatus(db, notifId, anyOk ? "SENT" : "FAILED", anyOk ? null : lastErr);
     if (anyOk) {
+      if (rec) await markChannel(db, s.userId, e.dedupeKey, "push");
       report.pushed.push(e.dedupeKey);
       pushedThisRun = true;
     }

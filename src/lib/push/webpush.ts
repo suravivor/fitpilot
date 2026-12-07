@@ -123,7 +123,7 @@ export interface PushResult {
 
 export async function sendPush(
   target: PushTarget,
-  message: { title: string; body: string; url: string; tag?: string },
+  message: { title: string; body: string; url: string; tag?: string; nid?: string; eid?: string },
   keys: VapidKeys,
   ttlSeconds = 6 * 3600
 ): Promise<PushResult> {

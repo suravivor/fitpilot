@@ -116,7 +116,8 @@ describe("6.1 Connect UX helpers", () => {
     const m = activationMessage("https://fitpilot.pages.dev/");
     expect(m).toContain("https://fitpilot.pages.dev/connect/guide");
     expect(m).toContain('"FitPilot"');
-    expect(m).toContain("get_today");
+    expect(m).toContain("get_briefing");
+    expect(m).toContain("assistant_guidance");
     expect(m).not.toMatch(/fpc_|Bearer|Authorization/);
     expect(m.split("\n")).toHaveLength(3);
     expect(whatsappLink(m)).toMatch(/^https:\/\/wa\.me\/\?text=/);

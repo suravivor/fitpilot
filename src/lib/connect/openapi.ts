@@ -1,3 +1,4 @@
+import { BRIEFING_VERSION, OPENAPI_GUIDANCE } from "./guidance";
 // OpenAPI 3.1 document generated from the tool registry, so the docs always
 // match the code (scopes, inputs, methods).
 import { z } from "zod";
@@ -105,9 +106,11 @@ export function openApiDocument(baseUrl: string) {
     openapi: "3.1.0",
     info: {
       title: "FitPilot Connect",
-      version: "1.0.0",
+      version: "1.1.0",
+      "x-briefing-version": BRIEFING_VERSION,
       description:
-        "Optional, permission-scoped access for external AI assistants. Each key belongs to one user; there is no way to choose another user. Assistants can read and PROPOSE four kinds of new entries (meal, water, weight, workout); every proposal is saved only after the user approves it inside FitPilot. No delete/edit/undo, no target/plan/profile/settings changes. Dates are local YYYY-MM-DD in the user's timezone.",
+        OPENAPI_GUIDANCE +
+        " ——— ABOUT THE API: Optional, permission-scoped access for external AI assistants. Each key belongs to one user; there is no way to choose another user. Assistants can read and PROPOSE four kinds of new entries (meal, water, weight, workout); every proposal is saved only after the user approves it inside FitPilot. No delete/edit/undo, no target/plan/profile/settings changes. Dates are local YYYY-MM-DD in the user's timezone.",
     },
     servers: [{ url: baseUrl }],
     components: {

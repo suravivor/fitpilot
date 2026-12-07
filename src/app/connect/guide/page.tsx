@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { ALL_READ_TOOLS, PROPOSE_TOOLS, REPORT_TOOLS } from "@/lib/connect/registry";
 import { ALL_SCOPES, SCOPE_LABELS } from "@/lib/connect/scopes";
 import { VAULT_ITEM_NAME } from "@/lib/connect/activation";
+import { ASSISTANT_RULES, BRIEFING_VERSION, USER_CLARIFICATIONS } from "@/lib/connect/guidance";
 
 export const runtime = "edge";
 export const metadata: Metadata = { title: "מדריך חיבור עוזרת AI · FitPilot", robots: { index: false } };
@@ -29,6 +30,17 @@ export default function GuidePage() {
         המדריך מיועד גם למשתמש וגם לעוזרת. FitPilot היא מקור האמת לנתונים. העוזרת קוראת נתונים ומציעה רישומים, וכל שינוי נשמר רק אחרי שהמשתמש מאשר אותו בתוך FitPilot.
         החיבור עובד עם עוזרות שיודעות לשלוח בקשות HTTPS עם כותרת Authorization ולשמור סודות בצורה מאובטחת. אין התחייבות לתאימות עם כל ספק.
       </p>
+
+      <h2 className={h2}>שלושה דברים שחשוב לדעת</h2>
+      <ul className="mt-2 list-disc space-y-1 ps-5" data-testid="user-clarifications">
+        {USER_CLARIFICATIONS.map((c) => <li key={c}>{c}</li>)}
+      </ul>
+
+      <h2 className={h2}>תדריך לעוזרת (גרסה <span className="ltr">{BRIEFING_VERSION}</span>)</h2>
+      <p className="mt-2 text-sm text-muted">העוזרת מקבלת את התדריך הזה אוטומטית בכל קריאה ל-get_briefing (בשדה assistant_guidance), ובכל תשובה מופיע מספר הגרסה, כך שעוזרות שכבר מחוברות מתעדכנות בלי שום פעולה מצדך.</p>
+      <ol className="ltr mt-2 list-decimal space-y-1 ps-5 text-left text-sm" dir="ltr">
+        {ASSISTANT_RULES.map((r) => <li key={r}>{r}</li>)}
+      </ol>
 
       <h2 className={h2}>1. שמירת המפתח</h2>
       <ul className="mt-2 list-disc space-y-1 ps-5">

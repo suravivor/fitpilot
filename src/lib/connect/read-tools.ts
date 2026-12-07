@@ -1,5 +1,7 @@
 // Read tools for assistants. Every tool reuses FitPilot's existing functions
 // (snapshot, plan, analysis, repos) — no parallel calculation logic.
+import { assistantGuidance, BRIEFING_VERSION } from "./guidance";
+import { learningState, learningSummary, openRecommendations, patterns } from "@/lib/coach/learning";
 import { coordinationState } from "@/lib/coach/coordination";
 import { z } from "zod";
 import type { ToolCtx } from "./context";
@@ -549,6 +551,9 @@ async function briefing(ctx: ToolCtx, kind: "morning" | "evening" | "weekly") {
     .filter((n) => (n as { status?: string; created_at?: string }).status === "SENT" && String((n as { created_at?: string }).created_at ?? "").slice(0, 10) >= addDays(s.today, -1))
     .map((n) => (n as { kind: string }).kind);
   return {
+    // FIRST: the rules every assistant follows (versioned; see lib/connect/guidance.ts).
+    assistant_guidance: assistantGuidance(),
+    briefing_version: BRIEFING_VERSION,
     kind,
     today,
     week: kind === "weekly" ? await weekly(ctx) : undefined,
@@ -559,6 +564,10 @@ async function briefing(ctx: ToolCtx, kind: "morning" | "evening" | "weekly") {
     coordination: await coordinationState(ctx.db, ctx.viewer.userId, new Date(ctx.now.getTime() - s.minutes * 60_000)),
     // Life Coach: the opening measurements and the weekly event, so a conversation never re-asks.
     checkin: lifeCoachBrief((await ctx.extras()).lifeCoach ?? null),
+    // Learning coach: open recommendations (with the shared eventId) and what the coach learned about this user.
+    recommendations: await openRecommendations(ctx.db, ctx.viewer.userId, s.today),
+    learning: learningSummary(await learningState(ctx.db, ctx.viewer.userId, s.today), await patterns(ctx.db, s)),
+    // Kept for assistants built against briefing v1 (same rules, older wording).
     guidance:
       "FitPilot's coach is the professional source of truth. While you are the user's active assistant, FitPilot does not send its own pushes: coordination.toDeliver lists the coach messages waiting for you — deliver each at most once, in your own words, outside the user's quiet hours, then call report_delivery with its topic. Do not repeat reminders listed in coordination (coachMessagesToday/pushSentToday). After you deliver one yourself, call report_delivery so the in-app coach skips it. Pass relevant constraints/events with propose_context (never chat transcripts). Facts come from FitPilot; label estimates as estimates. Weekly check-in: ask only for what checkin.needs lists; send weight/waist with propose_weight (kg and/or waistCm) for in-app approval, then report_delivery topic 'checkin' (or 'weigh_in' for opening measurements). If checkin.done or checkin.skipped, don't ask.",
   };
@@ -567,11 +576,13 @@ const getBriefing: ReadTool = {
   name: "get_briefing",
   scope: "read:coach",
   method: "GET",
-  summary: "A ready briefing for a morning/evening/weekly conversation: today, 7-day nutrition, anomalies, recent app notifications.",
+  summary: "CALL FIRST in every conversation. assistant_guidance (versioned rules for assistants) + a ready briefing: today, 7-day nutrition, anomalies, coordination (what was already said, what waits for you).",
   input: z.object({ kind: z.enum(["morning", "evening", "weekly"]).optional() }),
   run: (ctx, i: { kind?: "morning" | "evening" | "weekly" }) => briefing(ctx, i.kind ?? "morning"),
   text: ((d: BriefingData) =>
     [
+      `תדריך לעוזרת (גרסה ${d.briefing_version}): ${d.assistant_guidance.rules.join(" ")}`,
+      "",
       todayText(d.today),
       `7 ימים: ${d.nutrition7d.loggedDays} ימים מתועדים, ממוצע ${fmt(d.nutrition7d.averages.calories)} קק"ל ו-${fmt(d.nutrition7d.averages.protein)} ג׳ חלבון, ${d.nutrition7d.offTargetDays} ימים מחוץ ליעד.`,
       d.anomalies.length ? `לתשומת לב: ${d.anomalies.join(", ")}` : "",
