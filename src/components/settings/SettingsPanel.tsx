@@ -105,7 +105,12 @@ export default function SettingsPanel({
       history.replaceState(null, "", window.location.pathname);
     } else if (err) {
       setDel(true);
-      toast(err === "reauth_mismatch" ? L(lang, "זה לא חשבון ה-Google שמחובר לחשבון הזה.", "That's not the Google account linked to this account.") : L(lang, "האימות לא הושלם. נסה שוב.", "Verification didn't complete. Try again."), "error");
+      const msg: Record<string, string> = {
+        reauth_mismatch: L(lang, "זה לא חשבון ה-Google שמחובר לחשבון הזה.", "That's not the Google account linked to this account."),
+        reauth_stale: L(lang, "Google לא אישר התחברות מ-10 הדקות האחרונות. התנתק/י מחשבון Google בדפדפן, התחבר/י אליו שוב ונסה/י מיד.", "Google didn't confirm a sign-in in the last 10 minutes. Sign out of Google in this browser, sign in again and retry right away."),
+        reauth_no_auth_time: L(lang, "Google לא שלח את זמן ההתחברות, ולכן אי אפשר לאשר מחיקה כרגע. החשבון לא נמחק.", "Google didn't send the sign-in time, so deletion can't be confirmed right now. Nothing was deleted."),
+      };
+      toast(msg[err] ?? L(lang, "האימות לא הושלם. נסה שוב.", "Verification didn't complete. Try again."), "error");
       history.replaceState(null, "", window.location.pathname);
     }
   }, [lang]);
@@ -462,7 +467,7 @@ export default function SettingsPanel({
           </>
         ) : reauthProvider ? (
           <>
-            <p className="mt-4 text-sm text-muted">{L(lang, "לחשבון שלך אין סיסמה. כדי לאשר שזה באמת את/ה, תתבקש/י להתחבר שוב עם Google, ואז לאשר את המחיקה.", "Your account has no password. To confirm it's you, sign in again with Google, then confirm.")}</p>
+            <p className="mt-4 text-sm text-muted">{L(lang, "לחשבון שלך אין סיסמה. כדי לאשר שזה באמת את/ה, Google צריך לאשר שהתחברת לחשבון ה-Google המקושר ב-10 הדקות האחרונות. אם לא התחברת לאחרונה: התנתק/י מ-Google בדפדפן הזה, התחבר/י שוב, ואז לחץ/י כאן.", "Your account has no password. Google must confirm you signed in to the linked Google account in the last 10 minutes. If you haven't: sign out of Google in this browser, sign in again, then tap here.")}</p>
             <a href={`/api/oauth/${reauthProvider}/start?mode=reauth`} data-testid="reauth-start" className="mt-4 flex h-12 w-full items-center justify-center rounded-[14px] border border-line bg-paper font-semibold">
               {reauthProvider === "google" ? L(lang, "אימות מחדש עם Google", "Verify again with Google") : L(lang, "אימות מחדש עם Apple", "Verify again with Apple")}
             </a>

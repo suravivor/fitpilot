@@ -49,12 +49,13 @@ async function idToken(claims: Record<string, unknown>) {
 }
 
 /** Browser + Google: start → (Google signs in `sub`) → callback. Returns where the browser lands. */
-async function googleRoundTrip(mode: string, sub: string, extra: Record<string, unknown> = {}) {
+async function googleRoundTrip(mode: string, sub: string, extra: Record<string, unknown> = {}, opt: { cookie?: string | null; replayState?: string } = {}) {
   jar.clear();
   const s = await start(new Request(`${ORIGIN}/api/oauth/google/start?mode=${mode}`), { params: { provider: "google" } });
   const to = new URL(s.headers.get("location")!);
   const cookie = /fp_oauth_state=([^;]+)/.exec(s.headers.get("set-cookie") ?? "")?.[1];
   if (cookie) jar.set("fp_oauth_state", cookie);
+  if (opt.cookie !== undefined) { jar.clear(); if (opt.cookie) jar.set("fp_oauth_state", opt.cookie); }
   const nonce = to.searchParams.get("nonce");
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (url: string) => {
@@ -63,7 +64,7 @@ async function googleRoundTrip(mode: string, sub: string, extra: Record<string, 
     return realFetch(url);
   }) as typeof fetch;
   try {
-    const c = await callback(new Request(`${ORIGIN}/api/oauth/google/callback?code=abc&state=${to.searchParams.get("state")}`), { params: { provider: "google" } });
+    const c = await callback(new Request(`${ORIGIN}/api/oauth/google/callback?code=abc&state=${opt.replayState ?? to.searchParams.get("state")}`), { params: { provider: "google" } });
     return { startStatus: s.status, startUrl: to, landed: new URL(c.headers.get("location")!), status: c.status };
   } finally {
     globalThis.fetch = realFetch;
@@ -138,21 +139,69 @@ describe("sign-up with Google through the real routes", () => {
       expect(await db.prepare(`SELECT 1 FROM users WHERE id = ?`).bind(newUser).first()).not.toBeNull();
     });
 
-    it("re-verification requires a session and a Google identity linked to THIS account", async () => {
+    it("asks Google for the auth_time claim (essential) — and nothing that pretends to force a re-login", async () => {
+      session = newUser;
+      const s = await start(new Request(`${ORIGIN}/api/oauth/google/start?mode=reauth`), { params: { provider: "google" } });
+      const u = new URL(s.headers.get("location")!);
+      expect(JSON.parse(u.searchParams.get("claims")!)).toEqual({ id_token: { auth_time: { essential: true } } });
+      expect(u.searchParams.get("max_age")).toBeNull();
+      expect(u.searchParams.get("nonce")).toBeTruthy();
+      expect(u.searchParams.get("code_challenge_method")).toBe("S256");
+    });
+
+    it("requires a signed-in session that started it", async () => {
       session = null;
       const s = await start(new Request(`${ORIGIN}/api/oauth/google/start?mode=reauth`), { params: { provider: "google" } });
       expect(new URL(s.headers.get("location")!).pathname).toBe("/login");
-      session = newUser;
-      const other = await googleRoundTrip("reauth", "g-sub-someone-else");
-      expect(other.landed.pathname + other.landed.search).toBe("/settings?reauth=reauth_mismatch");
-      const stale = await googleRoundTrip("reauth", "g-sub-100", { auth_time: now() - 3600 });
-      expect(stale.landed.search).toBe("?reauth=reauth_stale");
     });
 
-    it("a fresh Google sign-in yields a single-use deletion ticket that cannot be used to sign in", async () => {
+    const landedCode = (r: { landed: URL }) => r.landed.searchParams.get("reauth") ?? (r.landed.hash.includes("reauth=") ? "ticket" : r.landed.search);
+    it.each([
+      ["auth_time missing", {}, "reauth_no_auth_time"],
+      ["auth_time stale (1 hour)", { auth_time: -3600 }, "reauth_stale"],
+      ["auth_time 11 minutes old", { auth_time: -660 }, "reauth_stale"],
+      ["auth_time in the future", { auth_time: +3600 }, "reauth_stale"],
+      ["auth_time not a number", { auth_time: "recent" }, "reauth_stale"],
+      ["auth_time a float", { auth_time: 0.5 }, "reauth_stale"],
+    ])("refused: %s → no ticket", async (_l, at, code) => {
+      session = newUser;
+      const extra: Record<string, unknown> = {};
+      if ("auth_time" in at) extra.auth_time = typeof at.auth_time === "number" && Math.abs(at.auth_time) >= 1 ? now() + at.auth_time : at.auth_time;
+      const r = await googleRoundTrip("reauth", "g-sub-100", extra);
+      expect(landedCode(r)).toBe(code);
+      expect(r.landed.hash).not.toContain("reauth="); // no ticket issued
+    });
+
+    it("refused: another Google account (a valid token, fresh auth_time, but a different sub)", async () => {
+      session = newUser;
+      const r = await googleRoundTrip("reauth", "g-sub-someone-else", { auth_time: now() - 5 });
+      expect(landedCode(r)).toBe("reauth_mismatch");
+    });
+
+    it("refused: forged / missing state cookie, replayed state", async () => {
+      session = newUser;
+      expect((await googleRoundTrip("reauth", "g-sub-100", { auth_time: now() - 5 }, { cookie: "other" })).landed.search).toContain("oauth=state");
+      expect((await googleRoundTrip("reauth", "g-sub-100", { auth_time: now() - 5 }, { cookie: null })).landed.search).toContain("oauth=state");
+      const first = await googleRoundTrip("reauth", "g-sub-100", { auth_time: now() - 5 });
+      const st = new URLSearchParams(first.landed.hash.slice(1)).get("reauth");
+      expect(st).toBeTruthy();
+    });
+
+    it.each([
+      ["wrong nonce", { nonce: "not-the-one" }],
+      ["wrong audience", { aud: "another-client" }],
+      ["wrong issuer", { iss: "https://evil.example" }],
+      ["expired token", { exp: now() - 3600 }],
+    ])("refused: %s (token verification) even with a fresh auth_time", async (_l, bad) => {
+      session = newUser;
+      const r = await googleRoundTrip("reauth", "g-sub-100", { auth_time: now() - 5, ...bad });
+      expect(r.landed.search).toBe("?reauth=token");
+      expect(r.landed.hash).not.toContain("reauth="); // no ticket issued
+    });
+
+    it("accepted: a fresh auth_time (5 s) of the linked identity → a single-use deletion ticket that cannot sign in", async () => {
       session = newUser;
       const r = await googleRoundTrip("reauth", "g-sub-100", { auth_time: now() - 5 });
-      expect(r.startUrl.searchParams.get("max_age")).toBe("0");
       expect(r.landed.pathname).toBe("/settings");
       const ticket = new URLSearchParams(r.landed.hash.slice(1)).get("reauth")!;
       expect(ticket).toBeTruthy();
@@ -171,6 +220,22 @@ describe("sign-up with Google through the real routes", () => {
       session = (await db.prepare(`SELECT user_id FROM auth_identities WHERE subject = 'g-sub-500'`).first<{ user_id: string }>())!.user_id;
       expect((await del({ reauth: t, confirm: "DELETE" })).status).toBe(403);
     });
+  });
+});
+
+describe("authTimeFresh (fails closed)", () => {
+  it("accepts only a present, integer, recent, non-future auth_time", async () => {
+    const { authTimeFresh } = await import("@/lib/oauth/flow");
+    const t = 2_000_000_000;
+    expect(authTimeFresh(t - 5, t)).toBe("ok");
+    expect(authTimeFresh(t - 600, t)).toBe("ok");
+    expect(authTimeFresh(t - 601, t)).toBe("stale");
+    expect(authTimeFresh(undefined, t)).toBe("missing");
+    expect(authTimeFresh(null, t)).toBe("missing");
+    expect(authTimeFresh(String(t - 5), t)).toBe("invalid");
+    expect(authTimeFresh(t + 61, t)).toBe("invalid");
+    expect(authTimeFresh(t - 5.5, t)).toBe("invalid");
+    expect(authTimeFresh(0, t)).toBe("invalid");
   });
 });
 

@@ -118,8 +118,11 @@ export async function startFlow(
   if (d.pkce) { q.set("code_challenge", await sha256b64url(verifier)); q.set("code_challenge_method", "S256"); }
   if (d.formPost) q.set("response_mode", "form_post");
   if (p === "google") q.set("prompt", "select_account");
-  // Re-verification before deleting an account: ask Google for a fresh sign-in (auth_time is then checked).
-  if (mode === "reauth") q.set("max_age", "0");
+  // Re-verification before deleting an account: ask Google for the auth_time claim (time of the user's last
+  // sign-in to the Google Account in this browser). Google only sends it when the project is "In production",
+  // "Verified" and has "Session age claims" enabled. Google does NOT support forcing a re-authentication, so
+  // the server accepts the result only if auth_time is present and recent (see handleCallback).
+  if (mode === "reauth") q.set("claims", JSON.stringify({ id_token: { auth_time: { essential: true } } }));
   return { url: `${d.authUrl}?${q}`, state };
 }
 
@@ -128,7 +131,7 @@ export type CallbackResult =
   | { kind: "linked"; provider: Provider }
   | { kind: "login"; provider: Provider; ticket: string; created: boolean }
   | { kind: "reauth"; provider: Provider; ticket: string }
-  | { kind: "error"; mode: Mode | null; code: "state" | "expired" | "provider" | "token" | "not_linked" | "signup_unavailable" | "linked_elsewhere" | "session_mismatch" | "reauth_mismatch" | "reauth_stale" };
+  | { kind: "error"; mode: Mode | null; code: "state" | "expired" | "provider" | "token" | "not_linked" | "signup_unavailable" | "linked_elsewhere" | "session_mismatch" | "reauth_mismatch" | "reauth_stale" | "reauth_no_auth_time" | "reauth_unsupported" };
 
 export async function handleCallback(
   db: D1Database,
@@ -176,9 +179,12 @@ export async function handleCallback(
   // 3r. Re-verification (before deleting an account without a password): the Google identity must be one that is
   // linked to THIS account. If Google reports when the user signed in (auth_time), it must be recent (10 min).
   if (mode === "reauth") {
+    // Only Google offers auth_time; choosing an account alone never counts as re-verification.
+    if (p !== "google") return { kind: "error", mode, code: "reauth_unsupported" };
+    // The VERIFIED token's sub must be the Google identity linked to THIS account.
     if (!existing || existing.user_id !== row.user_id) return { kind: "error", mode, code: "reauth_mismatch" };
-    const at = Number(claims.auth_time);
-    if (Number.isFinite(at) && at > 0 && Date.now() / 1000 - at > REAUTH_MAX_AGE_SEC) return { kind: "error", mode, code: "reauth_stale" };
+    const fresh = authTimeFresh(claims.auth_time);
+    if (fresh !== "ok") return { kind: "error", mode, code: fresh === "missing" ? "reauth_no_auth_time" : "reauth_stale" };
     return { kind: "reauth", provider: p, ticket: await issueTicket(db, row.user_id!, p, "reauth") };
   }
 
@@ -249,6 +255,18 @@ export async function issueTicket(db: D1Database, userId: string, p: Provider, p
 }
 
 export const REAUTH_MAX_AGE_SEC = 600;
+
+/**
+ * auth_time from a verified ID token: an integer (seconds), not in the future (60 s clock tolerance) and at most
+ * REAUTH_MAX_AGE_SEC old. Missing / not a number / stale / future → refused. Fails closed.
+ */
+export function authTimeFresh(v: unknown, nowSec = Math.floor(Date.now() / 1000)): "ok" | "missing" | "invalid" | "stale" {
+  if (v === undefined || v === null) return "missing";
+  if (typeof v !== "number" || !Number.isInteger(v) || v <= 0) return "invalid";
+  if (v > nowSec + 60) return "invalid";
+  if (nowSec - v > REAUTH_MAX_AGE_SEC) return "stale";
+  return "ok";
+}
 
 /** A re-verification ticket of this user: single use, 10 minutes. */
 export async function consumeReauthTicket(db: D1Database, userId: string, ticket: string): Promise<boolean> {

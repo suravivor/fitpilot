@@ -22,7 +22,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: { 
     listMemory(db, viewer.userId),
     listNotifications(db, viewer.userId, 10),
     db.prepare(`SELECT length(password_hash) AS n FROM users WHERE id = ?`).bind(viewer.userId).first<{ n: number }>(),
-    db.prepare(`SELECT provider FROM auth_identities WHERE user_id = ? ORDER BY provider = 'google' DESC, created_at LIMIT 1`).bind(viewer.userId).first<{ provider: "google" | "apple" }>(),
+    db.prepare(`SELECT provider FROM auth_identities WHERE user_id = ? AND provider = 'google' LIMIT 1`).bind(viewer.userId).first<{ provider: "google" | "apple" }>(),
   ]);
   return (
     <AppShell lang={lang} active={null}>
