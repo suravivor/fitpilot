@@ -20,7 +20,7 @@ export default function DeliverySchedule(p: Props) {
   async function save(next: { pullTimes?: string[]; maxPerPull?: number; enabled?: boolean; quietExceptions?: Ex[] }) {
     setSaving(true);
     try {
-      const r = await fetch("/api/settings", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ delivery: next }) });
+      const r = await fetch("/api/settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ delivery: next }) });
       if (!r.ok) throw new Error();
       toast("נשמר", "ok");
       return true;
