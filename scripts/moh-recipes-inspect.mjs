@@ -81,7 +81,7 @@ export function reportText(online, onlineError, local) {
   L.push(`נוצר: ${new Date().toLocaleString("he-IL", { timeZone: "Asia/Jerusalem" })}`);
   L.push("");
   if (online) {
-    L.push(`מאגר: ${online.dataset.title ?? online.dataset.name} (${online.dataset.id}) · רישיון: ${online.dataset.license ?? "?"} · עודכן: ${online.dataset.modified ?? "?"}`);
+    L.push(`מאגר: ${online.dataset.title ?? online.dataset.name ?? "?"} (${online.dataset.id ?? "?"}) · רישיון: ${online.dataset.license ?? "?"} · עודכן: ${online.dataset.modified ?? "?"}`);
     for (const r of online.resources) {
       L.push("");
       L.push(`■ ${r.name ?? "(ללא שם)"}${r.isFoodsTable ? "  [טבלת המזונות — כבר מיובאת]" : ""}`);
