@@ -51,14 +51,17 @@ export default function WeightSection({ lang, series, rate, goalWeight, openLog,
       <div className="rounded-card bg-surface p-4 shadow-lift">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <div className="text-sm text-muted">{L(lang, "משקל (מגמה)", "Weight (trend)")}</div>
+            <div className="text-sm text-muted">{series.length >= 2 ? L(lang, "משקל (מגמה)", "Weight (trend)") : L(lang, "משקל", "Weight")}</div>
             <div className="flex items-baseline gap-1.5">
-              <span className="num ltr text-[52px]">{last ? last.trend.toFixed(1) : "—"}</span>
+              <span className="num ltr text-[52px]">{last ? (series.length >= 2 ? last.trend : last.kg).toFixed(1) : "—"}</span>
               <span className="text-sm text-muted">{L(lang, 'ק"ג', "kg")}</span>
             </div>
             <div className="text-xs text-muted">
               {last && <>{L(lang, "שקילה אחרונה", "Last weigh-in")}: <span className="ltr">{last.kg} kg</span></>}
-              {weekAgo && last && (
+              {series.length < 2 && last && (
+                <span className="mt-0.5 block">{L(lang, "נדרשות לפחות שתי שקילות בימים שונים כדי להציג מגמה.", "At least two weigh-ins on different days are needed to show a trend.")}</span>
+              )}
+              {series.length >= 2 && weekAgo && last && (
                 <>
                   {" · "}
                   {L(lang, "שבוע", "7 days")}: <span className="ltr">{(last.trend - weekAgo.trend > 0 ? "+" : "") + (last.trend - weekAgo.trend).toFixed(1)}</span>

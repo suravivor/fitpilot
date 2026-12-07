@@ -12,6 +12,8 @@ import { ButtonLink } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/Misc";
 import { Ring } from "@/components/ui/Rings";
 import WorkoutHistoryItem from "@/components/workout/WorkoutHistoryItem";
+import MarkWorkoutDone from "@/components/workout/MarkWorkoutDone";
+import ReadinessCheckin from "@/components/workout/ReadinessCheckin";
 
 export const runtime = "edge";
 
@@ -45,7 +47,7 @@ export default async function WorkoutPage() {
     if (dates.includes(addDays(today, -i))) streak++;
     else if (i > 0) break;
   }
-  const readiness = overallReadiness(statuses.map((s) => s.status), streak, h?.energy ?? null);
+  const readiness = overallReadiness(statuses.map((s) => s.status), streak, h?.energy ?? null, h?.sleep_hours ?? null);
 
   return (
     <AppShell lang={lang} active="workout" unread={unread} fab={next ? { href: `/workout/session?day=${next.id}`, label: L(lang, "התחל אימון", "Start workout"), icon: "play" } : { href: "/workout/session?free=1", label: L(lang, "אימון חופשי", "Free workout"), icon: "plus" }}>
@@ -58,6 +60,9 @@ export default async function WorkoutPage() {
           </Link>
         }
       />
+      <div className="-mt-2 mb-4">
+        <MarkWorkoutDone lang={lang} next={next ? { id: next.id, name: next.name } : null} today={todayLocal(viewer.tz)} yesterday={addDays(todayLocal(viewer.tz), -1)} />
+      </div>
 
       {next && plan ? (
         <section className="rounded-hero bg-coral-strong p-5 text-on-coral shadow-lift">
@@ -117,6 +122,7 @@ export default async function WorkoutPage() {
               </p>
             </div>
           </div>
+          <ReadinessCheckin lang={lang} sleepHours={h?.sleep_hours ?? null} energy={h?.energy ?? null} />
           {statuses.length > 0 && (
             <div className="mt-4 flex flex-wrap gap-2">
               {statuses.sort((a, b) => a.hoursSince - b.hoursSince).map((m) => (

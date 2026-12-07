@@ -1,0 +1,202 @@
+// Regression (after the 7.12 rollback): the REAL route handlers, end to end, on a real D1 with all migrations.
+//  • Google sign-up / sign-in through /api/oauth/google/start → Google (fake: real RS256 ID token + JWKS) → callback
+//  • Re-verification with the linked Google account before deleting an account that has no password
+//  • /api/push/opened without a session → 401 (never 404); the OpenAPI route carries the versioned briefing
+import fs from "node:fs";
+import path from "node:path";
+import { Miniflare } from "miniflare";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+let db: D1Database;
+let mf: Miniflare;
+let session: string | null = null;
+const jar = new Map<string, string>();
+const vars: Record<string, string | undefined> = { GOOGLE_CLIENT_ID: "client-123", GOOGLE_CLIENT_SECRET: "secret", CONNECT_ENABLED: "true" };
+
+vi.mock("@/lib/cf", () => ({
+  getDb: () => db,
+  getEnv: () => ({ DB: db, ...vars }),
+  getVar: (k: string) => vars[k],
+  getPhotos: () => ({ list: async () => ({ objects: [], truncated: false }), delete: async () => {} }),
+  runInBackground: async () => {},
+}));
+vi.mock("@/lib/session", () => ({ getUserId: async () => session }));
+// NextAuth itself doesn't load under vitest; the password check is the real one (lib/password).
+vi.mock("@/lib/auth", async () => {
+  const { verifyPasswordWith } = await import("@/lib/password");
+  return { verifyPassword: (pw: string, hash: string) => verifyPasswordWith(pw, hash, "test-pepper-0123456789abcdef0123456789") };
+});
+vi.mock("next/headers", () => ({ cookies: () => ({ get: (n: string) => (jar.has(n) ? { name: n, value: jar.get(n)! } : undefined) }), headers: () => new Headers() }));
+
+const start = (await import("@/app/api/oauth/[provider]/start/route")).GET;
+const callback = (await import("@/app/api/oauth/[provider]/callback/route")).GET;
+const accountDelete = (await import("@/app/api/account/route")).DELETE;
+const pushOpened = (await import("@/app/api/push/opened/route")).POST;
+const openapi = (await import("@/app/api/connect/v1/openapi/route")).GET;
+const { consumeTicket } = await import("@/lib/oauth/flow");
+const { b64urlEncode } = await import("@/lib/oauth/jwt");
+const { BRIEFING_VERSION } = await import("@/lib/connect/guidance");
+
+const ORIGIN = "https://fitpilot.pages.dev";
+let rsa: CryptoKeyPair;
+let jwks: unknown;
+const now = () => Math.floor(Date.now() / 1000);
+async function idToken(claims: Record<string, unknown>) {
+  const h = b64urlEncode(JSON.stringify({ alg: "RS256", kid: "k1", typ: "JWT" }));
+  const p = b64urlEncode(JSON.stringify(claims));
+  const sig = new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", rsa.privateKey, new TextEncoder().encode(`${h}.${p}`)));
+  return `${h}.${p}.${b64urlEncode(sig)}`;
+}
+
+/** Browser + Google: start → (Google signs in `sub`) → callback. Returns where the browser lands. */
+async function googleRoundTrip(mode: string, sub: string, extra: Record<string, unknown> = {}) {
+  jar.clear();
+  const s = await start(new Request(`${ORIGIN}/api/oauth/google/start?mode=${mode}`), { params: { provider: "google" } });
+  const to = new URL(s.headers.get("location")!);
+  const cookie = /fp_oauth_state=([^;]+)/.exec(s.headers.get("set-cookie") ?? "")?.[1];
+  if (cookie) jar.set("fp_oauth_state", cookie);
+  const nonce = to.searchParams.get("nonce");
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string) => {
+    if (String(url).includes("oauth2.googleapis.com/token")) return new Response(JSON.stringify({ id_token: await idToken({ iss: "https://accounts.google.com", aud: "client-123", sub, exp: now() + 600, iat: now(), nonce, email: "new.person@gmail.com", email_verified: true, ...extra }) }));
+    if (String(url).includes("googleapis.com/oauth2/v3/certs")) return new Response(JSON.stringify(jwks));
+    return realFetch(url);
+  }) as typeof fetch;
+  try {
+    const c = await callback(new Request(`${ORIGIN}/api/oauth/google/callback?code=abc&state=${to.searchParams.get("state")}`), { params: { provider: "google" } });
+    return { startStatus: s.status, startUrl: to, landed: new URL(c.headers.get("location")!), status: c.status };
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+const users = async () => (await db.prepare(`SELECT COUNT(*) AS n FROM users`).first<{ n: number }>())!.n;
+const del = (body: unknown) => accountDelete(new Request(`${ORIGIN}/api/account`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+
+beforeAll(async () => {
+  mf = new Miniflare({ modules: true, script: "export default { fetch() { return new Response('') } }", d1Databases: ["DB"] });
+  db = (await mf.getD1Database("DB")) as unknown as D1Database;
+  const dir = path.join(__dirname, "../migrations");
+  for (const file of fs.readdirSync(dir).filter((x) => x.endsWith(".sql")).sort()) {
+    const stmts = fs.readFileSync(path.join(dir, file), "utf8").split("\n").map((l) => l.replace(/--.*$/, "")).join("\n").split(/;\s*\n/).map((s) => s.trim()).filter(Boolean);
+    for (const s of stmts) await db.prepare(s).run();
+  }
+  await db.prepare(`INSERT INTO users (id, email, password_hash) VALUES ('pw1', 'taken@gmail.com', 'pbkdf2$hash-long-enough')`).run();
+  rsa = (await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
+  jwks = { keys: [{ ...(await crypto.subtle.exportKey("jwk", rsa.publicKey)), kid: "k1", alg: "RS256" }] };
+}, 60_000);
+afterAll(async () => { await mf?.dispose(); });
+beforeEach(() => { session = null; });
+
+describe("sign-up with Google through the real routes", () => {
+  let newUser = "";
+  it("a new, verified Google identity opens an account and lands on onboarding", async () => {
+    const before = await users();
+    const r = await googleRoundTrip("signup", "g-sub-100");
+    expect(r.startStatus).toBe(307);
+    expect(r.startUrl.origin + r.startUrl.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
+    expect(r.startUrl.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(r.landed.pathname).toBe("/login/oauth");
+    const h = new URLSearchParams(r.landed.hash.slice(1));
+    expect(h.get("new")).toBe("1");
+    newUser = (await consumeTicket(db, h.get("t")!))!;
+    expect(newUser).toBeTruthy();
+    expect(await users()).toBe(before + 1);
+    const u = await db.prepare(`SELECT email, password_hash FROM users WHERE id = ?`).bind(newUser).first<{ email: string; password_hash: string }>();
+    expect(u).toEqual({ email: "new.person@gmail.com", password_hash: "" });
+  });
+
+  it("the same Google sub signs in to the same account — no duplicate, even from the sign-up button", async () => {
+    const before = await users();
+    const r = await googleRoundTrip("signup", "g-sub-100", { email: "renamed@gmail.com" });
+    const h = new URLSearchParams(r.landed.hash.slice(1));
+    expect(h.get("new")).toBeNull();
+    expect(await consumeTicket(db, h.get("t")!)).toBe(newUser);
+    expect(await users()).toBe(before);
+  });
+
+  it("unverified e-mail and an e-mail of an existing account: nothing created, nothing linked, one message", async () => {
+    const before = await users();
+    const a = await googleRoundTrip("signup", "g-sub-200", { email_verified: false });
+    const b = await googleRoundTrip("signup", "g-sub-300", { email: "taken@gmail.com" });
+    for (const r of [a, b]) expect(r.landed.pathname + r.landed.search).toBe("/signup?oauth=signup_unavailable");
+    expect(await users()).toBe(before);
+    expect((await db.prepare(`SELECT COUNT(*) AS n FROM auth_identities WHERE user_id = 'pw1'`).first<{ n: number }>())!.n).toBe(0);
+  });
+
+  it("a forged state never reaches Google's token endpoint", async () => {
+    jar.clear();
+    const c = await callback(new Request(`${ORIGIN}/api/oauth/google/callback?code=abc&state=forged`), { params: { provider: "google" } });
+    expect(new URL(c.headers.get("location")!).search).toBe("?oauth=state");
+  });
+
+  describe("deleting an account without a password: re-verification with the linked Google", () => {
+    it("without re-verification (or with the old typed-e-mail way) nothing is deleted", async () => {
+      session = newUser;
+      expect((await del({ confirm: "DELETE" })).status).toBe(403);
+      expect((await del({ email: "new.person@gmail.com", confirm: "DELETE" })).status).toBe(403); // typing the e-mail no longer deletes
+      expect((await del({ password: "", confirm: "DELETE" })).status).toBe(403); // no password exists to check
+      expect(await db.prepare(`SELECT 1 FROM users WHERE id = ?`).bind(newUser).first()).not.toBeNull();
+    });
+
+    it("re-verification requires a session and a Google identity linked to THIS account", async () => {
+      session = null;
+      const s = await start(new Request(`${ORIGIN}/api/oauth/google/start?mode=reauth`), { params: { provider: "google" } });
+      expect(new URL(s.headers.get("location")!).pathname).toBe("/login");
+      session = newUser;
+      const other = await googleRoundTrip("reauth", "g-sub-someone-else");
+      expect(other.landed.pathname + other.landed.search).toBe("/settings?reauth=reauth_mismatch");
+      const stale = await googleRoundTrip("reauth", "g-sub-100", { auth_time: now() - 3600 });
+      expect(stale.landed.search).toBe("?reauth=reauth_stale");
+    });
+
+    it("a fresh Google sign-in yields a single-use deletion ticket that cannot be used to sign in", async () => {
+      session = newUser;
+      const r = await googleRoundTrip("reauth", "g-sub-100", { auth_time: now() - 5 });
+      expect(r.startUrl.searchParams.get("max_age")).toBe("0");
+      expect(r.landed.pathname).toBe("/settings");
+      const ticket = new URLSearchParams(r.landed.hash.slice(1)).get("reauth")!;
+      expect(ticket).toBeTruthy();
+      expect(await consumeTicket(db, ticket)).toBeNull(); // not a sign-in ticket
+      session = "pw1"; // another signed-in user cannot use it
+      expect((await del({ reauth: ticket, confirm: "DELETE" })).status).toBe(403);
+      session = newUser;
+      expect((await del({ reauth: ticket, confirm: "DELETE" })).status).toBe(200);
+      expect(await db.prepare(`SELECT 1 FROM users WHERE id = ?`).bind(newUser).first()).toBeNull();
+      expect((await db.prepare(`SELECT COUNT(*) AS n FROM auth_identities WHERE subject = 'g-sub-100'`).first<{ n: number }>())!.n).toBe(0);
+    });
+
+    it("a sign-in ticket cannot delete an account", async () => {
+      const r = await googleRoundTrip("signup", "g-sub-500", { email: "fresh5@gmail.com" });
+      const t = new URLSearchParams(r.landed.hash.slice(1)).get("t")!;
+      session = (await db.prepare(`SELECT user_id FROM auth_identities WHERE subject = 'g-sub-500'`).first<{ user_id: string }>())!.user_id;
+      expect((await del({ reauth: t, confirm: "DELETE" })).status).toBe(403);
+    });
+  });
+});
+
+describe("Push opened and OpenAPI (the routes themselves)", () => {
+  it("POST /api/push/opened without a session → 401, never 404", async () => {
+    session = null;
+    const r = await pushOpened(new Request(`${ORIGIN}/api/push/opened`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ nid: "ntf_x" }) }), {});
+    expect(r.status).toBe(401);
+  });
+  it("with a session, someone else's / unknown notification is simply not recorded (200, recorded=false)", async () => {
+    session = "pw1";
+    const r = await pushOpened(new Request(`${ORIGIN}/api/push/opened`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ nid: "ntf_unknown" }) }), {});
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as { recorded: boolean }).recorded).toBe(false);
+  });
+  it("GET /api/connect/v1/openapi opens with the assistant briefing and its version", async () => {
+    const r = await openapi(new Request(`${ORIGIN}/api/connect/v1/openapi`));
+    expect(r.status).toBe(200);
+    expect(r.headers.get("cache-control")).toContain("no-store");
+    const doc = (await r.json()) as { info: { description: string; "x-briefing-version": string } };
+    expect(doc.info["x-briefing-version"]).toBe(BRIEFING_VERSION);
+    expect(BRIEFING_VERSION).toMatch(/^\d{4}-\d{2}-\d{2}\.\d+$/);
+    expect(doc.info.description.startsWith(`ASSISTANT BRIEFING (v${BRIEFING_VERSION})`)).toBe(true);
+  });
+  it("OpenAPI is off (404) only while Connect is disabled", async () => {
+    vars.CONNECT_ENABLED = "false";
+    try { expect((await openapi(new Request(`${ORIGIN}/api/connect/v1/openapi`))).status).toBe(404); } finally { vars.CONNECT_ENABLED = "true"; }
+  });
+});

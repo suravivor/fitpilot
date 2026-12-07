@@ -54,6 +54,27 @@ export interface Suggestion {
   key: string;
   name: string;
   macros: Macros;
+  /** Portion multiplier applied to the base combo (1 = as listed). */
+  portion?: number;
+}
+
+/**
+ * How many meals are realistically left today, by local time. The suggestion is sized for ONE of
+ * them (the next meal), never for the whole remaining day.
+ */
+export function mealsLeftToday(minutes: number): number {
+  if (minutes < 10 * 60) return 3;
+  if (minutes < 14 * 60) return 2.5;
+  if (minutes < 17 * 60) return 2;
+  if (minutes < 20 * 60) return 1.5;
+  return 1;
+}
+
+/** Calorie size for the next meal: an even share of what's left, kept within sane bounds. */
+export function nextMealTarget(remainingCalories: number, minutes: number): number {
+  if (remainingCalories <= 0) return 0;
+  const share = remainingCalories / mealsLeftToday(minutes);
+  return Math.round(Math.min(remainingCalories, Math.max(250, Math.min(share, 1100))));
 }
 
 export function suggestMeals(
@@ -63,14 +84,19 @@ export function suggestMeals(
   prefs: string | null,
   allergies: string | null,
   locale: "he" | "en",
-  count = 2
+  count = 2,
+  /** Size of the next meal (kcal). When given, combos are scaled (×0.75–×2) toward it. */
+  targetCalories?: number
 ): Suggestion[] {
   const ex = excludedTags(prefs, allergies);
   const options: Array<Suggestion & { score: number }> = [];
   for (const c of COMBOS) {
     if (c.tags.some((t) => ex.has(t))) continue;
     if (!c.items.every(([id]) => foods.has(id))) continue;
-    const parts = c.items.map(([id, g]) => macrosFor(foods.get(id)!, g));
+    const base = c.items.map(([id, g]) => macrosFor(foods.get(id)!, g)).reduce((a, p) => a + p.calories, 0);
+    // Scale the whole combo toward the next-meal size, in half-portion steps, never below ×0.75 or above ×2.
+    const portion = targetCalories && base > 0 ? Math.min(2, Math.max(0.75, Math.round((targetCalories / base) * 4) / 4)) : 1;
+    const parts = c.items.map(([id, g]) => macrosFor(foods.get(id)!, Math.round(g * portion)));
     const m = parts.reduce(
       (a, p) => ({ calories: a.calories + p.calories, protein: a.protein + p.protein, carbs: a.carbs + p.carbs, fat: a.fat + p.fat }),
       { calories: 0, protein: 0, carbs: 0, fat: 0 }
@@ -81,7 +107,8 @@ export function suggestMeals(
     const proteinFit = remaining.protein > 0 ? Math.min(macros.protein, remaining.protein) / remaining.protein : 0.5;
     const density = macros.protein / Math.max(macros.calories, 1);
     const slotBonus = c.slots.includes(slot) ? 0.25 : 0;
-    options.push({ key: c.key, name: c.name[locale], macros, score: proteinFit + density * 4 + slotBonus });
+    const sizeFit = targetCalories ? 1 - Math.min(1, Math.abs(macros.calories - targetCalories) / targetCalories) : 0;
+    options.push({ key: c.key, name: c.name[locale], macros, portion, score: proteinFit + density * 4 + slotBonus + sizeFit * 0.5 });
   }
   return options.sort((a, b) => b.score - a.score).slice(0, count).map(({ score: _s, ...rest }) => rest);
 }

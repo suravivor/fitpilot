@@ -64,8 +64,13 @@ export default function AppShell({
                   <span className={`grid h-8 w-12 place-items-center rounded-pill transition ${on ? "bg-coral-soft" : ""}`}>{t.icon}</span>
                   {t.label}
                   {t.key === "coach" && unread > 0 && (
-                    <span className="absolute top-2 end-[calc(50%-22px)] grid h-[18px] min-w-[18px] place-items-center rounded-pill bg-coral px-1 text-[10px] font-bold text-white">
-                      {unread > 9 ? "9+" : unread}
+                    <span
+                      className="absolute top-2 end-[calc(50%-22px)] grid h-[18px] min-w-[18px] place-items-center rounded-pill bg-coral px-1 text-[10px] font-bold text-white"
+                      title={L(lang, `${unread} הודעות חדשות מהמאמן`, `${unread} new coach messages`)}
+                      aria-label={L(lang, `${unread} הודעות חדשות מהמאמן`, `${unread} new coach messages`)}
+                      data-testid="coach-unread-badge"
+                    >
+                      <span aria-hidden="true">{unread > 9 ? "9+" : unread}</span>
                     </span>
                   )}
                 </Link>
@@ -78,7 +83,7 @@ export default function AppShell({
   );
 }
 
-export function PageHeader({ title, subtitle, action, back }: { title: string; subtitle?: string; action?: ReactNode; back?: { href: string; label: string } }) {
+export function PageHeader({ title, subtitle, action, back }: { title: string; subtitle?: ReactNode; action?: ReactNode; back?: { href: string; label: string } }) {
   return (
     <header className="mb-5 flex items-end justify-between gap-3">
       <div className="min-w-0">

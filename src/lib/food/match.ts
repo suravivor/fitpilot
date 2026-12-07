@@ -49,11 +49,59 @@ function termScore(q: string, qTokens: string[], term: string): number {
   }
   if (q.length >= 3 && ` ${term} `.includes(` ${q} `)) return 0.7;
   const tTokens = term.split(" ");
-  const overlap = qTokens.filter((t) => tTokens.some((x) => x === t || (t.length >= 4 && x.startsWith(t)) || (x.length >= 4 && t.startsWith(x))));
-  if (overlap.length === 0) return 0;
+  const exact = qTokens.filter((t) => tTokens.some((x) => x === t || (t.length >= 4 && x.startsWith(t)) || (x.length >= 4 && t.startsWith(x))));
+  // Spelling slips ("קוטגי", "יגורט"): one edit away on words of 4+ letters, two on long words. Worth a little less than an exact word.
+  const fuzzy = qTokens.filter((t) => !exact.includes(t) && tTokens.some((x) => typoNear(t, x)));
+  if (exact.length === 0 && fuzzy.length === 0) return 0;
   const union = new Set([...qTokens, ...tTokens]).size;
-  return 0.6 * (overlap.length / union) + 0.1;
+  return 0.6 * ((exact.length + 0.8 * fuzzy.length) / union) + 0.1;
 }
+
+/** True when two words differ by at most one edit (two for words of 8+ letters). Short words never count. */
+export function typoNear(a: string, b: string): boolean {
+  if (a.length < 4 || b.length < 4) return false;
+  const max = Math.min(a.length, b.length) >= 8 ? 2 : 1;
+  if (Math.abs(a.length - b.length) > max) return false;
+  // Damerau-Levenshtein (adjacent swaps count as one edit), cut off early.
+  const prev2: number[] = new Array(b.length + 1).fill(0);
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let rowMin = i;
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, prev2[j - 2] + 1);
+      cur.push(v);
+      rowMin = Math.min(rowMin, v);
+    }
+    if (rowMin > max) return false;
+    prev2.splice(0, prev2.length, ...prev);
+    prev = cur;
+  }
+  return prev[b.length] <= max;
+}
+
+export type Reliability = "verified" | "moh" | "usda" | "external" | "own" | "estimate";
+
+/** How much to trust a food's values. Shown next to every search result. */
+export function reliabilityOf(food: Pick<FoodRef, "source" | "verified" | "user_id">): Reliability {
+  if (food.source === "OFF") return "external";
+  if (food.source === "MOH") return "moh";
+  if (food.source === "USDA") return "usda";
+  if (food.verified || food.source === "MOH") return "verified";
+  if (food.user_id) return "own";
+  return "estimate";
+}
+
+export const RELIABILITY_LABEL: Record<Reliability, { he: string; en: string }> = {
+  verified: { he: "מאומת", en: "Verified" },
+  usda: { he: "מאומת · USDA", en: "Verified · USDA" },
+  moh: { he: "מאומת · משרד הבריאות", en: "Verified · Israeli Ministry of Health" },
+  external: { he: "מקור חיצוני: Open Food Facts, לא מאומת", en: "External: Open Food Facts, unverified" },
+  own: { he: "מזון אישי", en: "Your food" },
+  estimate: { he: "ערך ממוצע (אומדן)", en: "Typical value (estimate)" },
+};
 
 export interface Scored {
   food: FoodRef;
@@ -71,7 +119,8 @@ export function rankFoods(query: string, foods: FoodRef[], limit = 8): Scored[] 
     if (best <= 0) continue;
     // Prefer the user's own foods, then barcode/official data, then generic.
     if (food.user_id) best += 0.04;
-    if (food.source === "OFF" || food.source === "MOH" || food.verified) best += 0.02;
+    // Small boost for official/verified data only. Open Food Facts is crowd-sourced: no boost.
+    if (food.source === "MOH" || food.source === "USDA" || food.verified) best += 0.02;
     scored.push({ food, score: Math.min(1, best) });
   }
   scored.sort((a, b) => b.score - a.score || a.food.name.length - b.food.name.length);

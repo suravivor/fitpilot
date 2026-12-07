@@ -6,13 +6,16 @@ import { buildSnapshot } from "@/lib/coach/snapshot";
 import { buildExtras, deliverDue } from "@/lib/coach/engine";
 import { dailyPlan, isTrainingDay } from "@/lib/coach/rules";
 import { unreadCount } from "@/lib/repo/coach";
-import { addDays, weekStart } from "@/lib/time";
+import { getDiary } from "@/lib/repo/meals";
+import { nextMealProtein, totalsBySlot, SLOT_LABEL_HE, SLOT_ORDER } from "@/lib/food/protein";
+import { addDays, localMinutes, weekStart } from "@/lib/time";
 import { L, fmtDate } from "@/lib/i18n-inline";
 import AppShell from "@/components/AppShell";
 import { CalorieGauge, MacroLine, ProteinBar, Ring } from "@/components/ui/Rings";
 import { Pilot } from "@/components/ui/Pilot";
 import { ButtonLink } from "@/components/ui/Button";
 import WaterQuick from "@/components/home/WaterQuick";
+import { suggestWaterGoal, sweetDrinksOn, waterWeek } from "@/lib/hydration";
 
 export const runtime = "edge";
 
@@ -31,6 +34,18 @@ export default async function HomePage() {
   const t = s.target;
   const training = isTrainingDay(s);
 
+  const bySlot = totalsBySlot(await getDiary(db, viewer.userId, s.today));
+  const [wWeek, drinks] = await Promise.all([waterWeek(db, viewer.userId, s.today), sweetDrinksOn(db, viewer.userId, s.today)]);
+  const wSug = suggestWaterGoal({ weightKg: s.trend.latest, activityLevel: viewer.profile.activity_level, healthNotes: [viewer.profile.allergies, viewer.profile.dietary_prefs].filter(Boolean).join(" ") || null });
+  const waterGoalNote =
+    (s.settings as { water_goal_custom?: number }).water_goal_custom === 1
+      ? L(lang, "היעד שהגדרת", "Your own goal")
+      : wSug.kind === "medical"
+      ? L(lang, "דיווחת על מצב רפואי שעשוי להגביל שתייה — כדאי לקבוע יעד עם הרופא ולעדכן בהגדרות", "You reported a condition that may limit fluids — set a goal with your doctor in Settings")
+      : wSug.kind === "suggested"
+      ? L(lang, `יעד מוצע לפי משקל ופעילות (${wSug.basis}), לא המלצה רפואית`, "Suggested from weight and activity, not medical advice")
+      : L(lang, "יעד כללי — אחרי שקילה היעד יותאם אישית", "General goal — it becomes personal after a weigh-in");
+  const hint = s.target ? nextMealProtein(s.target.protein_g - s.todayTotals.protein, localMinutes(new Date(), viewer.tz), bySlot) : null;
   const wk = weekStart(s.today);
   const week = Array.from({ length: 7 }, (_, i) => {
     const date = addDays(wk, i);
@@ -68,6 +83,30 @@ export default async function HomePage() {
         {t && (
           <div className="mt-4 rounded-card bg-surface p-4 shadow-lift">
             <ProteinBar eaten={s.todayTotals.protein} target={t.protein_g} label={L(lang, "חלבון", "Protein")} leftLabel={L(lang, "נותרו", "left")} doneLabel={L(lang, "היעד הושג", "goal reached")} />
+            <ul className="mt-2 grid grid-cols-4 gap-1 text-center text-xs" aria-label={L(lang, "חלבון לפי ארוחה", "Protein by meal")} data-testid="protein-by-slot">
+              {SLOT_ORDER.map((k) => (
+                <li key={k} className="rounded-[10px] bg-surface-2 px-1 py-1.5">
+                  <span className="block text-muted">{lang === "he" ? SLOT_LABEL_HE[k] : k}</span>
+                  {bySlot[k] == null ? (
+                    <span className="block text-muted">{L(lang, "טרם נרשם", "—")}</span>
+                  ) : (
+                    <>
+                      <span className="ltr block font-semibold text-protein">{Math.round(bySlot[k]!.protein)}g</span>
+                      <span className="ltr block text-[11px] text-muted">{bySlot[k]!.kcal} kcal</span>
+                    </>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {hint && (
+              <p className="mt-2 text-xs text-muted" data-testid="next-meal-protein">
+                {L(
+                  lang,
+                  `לארוחה הבאה (${SLOT_LABEL_HE[hint.slot]}) כדאי לכוון לכ-${hint.grams} גרם חלבון${hint.mealsLeft > 1 ? `, כדי לסגור את היום ב-${hint.mealsLeft} ארוחות` : ""}.`,
+                  `Next meal (${hint.slot}): aim for about ${hint.grams} g protein${hint.mealsLeft > 1 ? ` (${hint.mealsLeft} meals left)` : ""}.`
+                )}
+              </p>
+            )}
             <div className="mt-4 flex gap-4">
               <MacroLine label={L(lang, "פחמימות", "Carbs")} eaten={s.todayTotals.carbs} target={t.carbs_g} color="bg-carbs" soft="bg-carbs-soft" leftLabel={L(lang, "נותרו", "left")} />
               <MacroLine label={L(lang, "שומן", "Fat")} eaten={s.todayTotals.fat} target={t.fat_g} color="bg-fat" soft="bg-fat-soft" leftLabel={L(lang, "נותרו", "left")} />
@@ -82,6 +121,9 @@ export default async function HomePage() {
         <div className="relative min-w-0 flex-1 rounded-card rounded-ss-[6px] bg-sage-soft p-4">
           <h2 className="font-bold leading-snug">{plan.focus.title}</h2>
           <p className="mt-1 text-[14.5px] leading-relaxed text-ink/80">{plan.focus.body}</p>
+          {plan.focus.suggestions && plan.focus.suggestions.length > 0 && plan.focus.suggestionNote && (
+            <p className="mt-3 text-xs text-ink/70" data-testid="suggestion-note">{plan.focus.suggestionNote}</p>
+          )}
           {plan.focus.suggestions && plan.focus.suggestions.length > 0 && (
             <ul className="mt-3 space-y-2">
               {plan.focus.suggestions.map((sg) => (
@@ -134,7 +176,7 @@ export default async function HomePage() {
             </li>
           ))}
         </ul>
-        <WaterQuick lang={lang} water={s.habitsToday?.water_ml ?? 0} goal={s.waterGoalMl} />
+        <WaterQuick lang={lang} water={s.habitsToday?.water_ml ?? 0} goal={s.waterGoalMl} extras={{ goalNote: waterGoalNote, weekAvgMl: wWeek.avgMl, drinks }} />
       </section>
 
       {/* Planned workout */}

@@ -14,6 +14,9 @@ export interface CoachMessage {
   data_json: string | null;
   read_at: string | null;
   created_at: string;
+  /** Learning coach (0013): the recommendation this message carries, if any. */
+  rec_id?: string | null;
+  rec_status?: string | null;
 }
 
 /** Inserts unless a message with the same dedupe key exists. Returns null on duplicate. */
@@ -44,14 +47,24 @@ export async function addMessage(
 }
 
 export async function listMessages(db: D1Database, userId: string, limit = 50, before?: string): Promise<CoachMessage[]> {
-  const { results } = await db
-    .prepare(
-      `SELECT id, role, kind, body, data_json, read_at, created_at FROM coach_messages
-        WHERE user_id = ? ${before ? "AND created_at < ?" : ""} ORDER BY created_at DESC, rowid DESC LIMIT ?`
-    )
-    .bind(...(before ? [userId, before, limit] : [userId, limit]))
-    .all<CoachMessage>();
-  return (results ?? []).reverse();
+  const args = before ? [userId, before, limit] : [userId, limit];
+  const where = `WHERE m.user_id = ? ${before ? "AND m.created_at < ?" : ""} ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?`;
+  let rows: CoachMessage[];
+  try {
+    const { results } = await db
+      .prepare(
+        `SELECT m.id, m.role, m.kind, m.body, m.data_json, m.read_at, m.created_at, r.id AS rec_id, r.status AS rec_status
+           FROM coach_messages m LEFT JOIN coach_recommendations r ON r.user_id = m.user_id AND r.event_id = m.dedupe_key ${where}`
+      )
+      .bind(...args)
+      .all<CoachMessage>();
+    rows = results ?? [];
+  } catch {
+    // Before migration 0013: same list, without recommendation state.
+    const { results } = await db.prepare(`SELECT m.id, m.role, m.kind, m.body, m.data_json, m.read_at, m.created_at FROM coach_messages m ${where}`).bind(...args).all<CoachMessage>();
+    rows = results ?? [];
+  }
+  return rows.reverse();
 }
 
 export async function unreadCount(db: D1Database, userId: string): Promise<number> {
@@ -247,6 +260,21 @@ export async function setNotificationStatus(db: D1Database, id: string, status: 
     .run();
 }
 
+/** First tap on a notification. Returns false for someone else's / unknown / already-opened notification. */
+export async function markPushOpened(db: D1Database, userId: string, nid: string): Promise<boolean> {
+  try {
+    const row = await db
+      .prepare(`UPDATE notifications SET opened_at = datetime('now') WHERE id = ? AND user_id = ? AND opened_at IS NULL RETURNING dedupe_key`)
+      .bind(nid, userId)
+      .first<{ dedupe_key: string }>();
+    if (!row) return false;
+    await db.prepare(`UPDATE coach_messages SET read_at = datetime('now') WHERE user_id = ? AND dedupe_key = ? AND read_at IS NULL`).bind(userId, row.dedupe_key).run();
+    return true;
+  } catch {
+    return false; // before migration 0013
+  }
+}
+
 export async function sentPushCountSince(db: D1Database, userId: string, sinceIso: string): Promise<number> {
   const r = await db
     .prepare(`SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND status = 'SENT' AND created_at >= ?`)
@@ -261,4 +289,30 @@ export async function listNotifications(db: D1Database, userId: string, limit = 
     .bind(userId, limit)
     .all();
   return results ?? [];
+}
+
+export interface PushStatus {
+  devices: number;
+  activeDevices: number;
+  thisDevice: "registered" | "failing" | "missing" | null;
+  lastSuccessAt: string | null;
+  lastNotification: { kind: string; status: string; error: string | null; createdAt: string } | null;
+}
+
+/** Read-only Push diagnostics for one user (and, optionally, this browser's endpoint). One batch. */
+export async function pushStatus(db: D1Database, userId: string, endpoint: string | null): Promise<PushStatus> {
+  const [subs, last] = await db.batch([
+    db.prepare(`SELECT endpoint, failure_count, last_success_at FROM push_subscriptions WHERE user_id = ?`).bind(userId),
+    db.prepare(`SELECT kind, status, error, created_at FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 1`).bind(userId),
+  ]);
+  const rows = (subs.results ?? []) as Array<{ endpoint: string; failure_count: number; last_success_at: string | null }>;
+  const mine = endpoint ? rows.find((r) => r.endpoint === endpoint) : undefined;
+  const n = (last.results?.[0] ?? null) as { kind: string; status: string; error: string | null; created_at: string } | null;
+  return {
+    devices: rows.length,
+    activeDevices: rows.filter((r) => r.failure_count < 5).length,
+    thisDevice: endpoint ? (mine ? (mine.failure_count < 5 ? "registered" : "failing") : "missing") : null,
+    lastSuccessAt: rows.map((r) => r.last_success_at).filter(Boolean).sort().pop() ?? null,
+    lastNotification: n ? { kind: n.kind, status: n.status, error: n.error ? n.error.slice(0, 120) : null, createdAt: n.created_at } : null,
+  };
 }

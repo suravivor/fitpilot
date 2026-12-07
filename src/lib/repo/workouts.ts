@@ -446,7 +446,9 @@ export async function recentMuscleLoad(db: D1Database, userId: string) {
 
 export async function workoutDates(db: D1Database, userId: string, from: string, to: string): Promise<string[]> {
   const { results } = await db
-    .prepare(`SELECT DISTINCT local_date FROM workouts WHERE user_id = ? AND status = 'COMPLETED' AND local_date BETWEEN ? AND ? ORDER BY local_date ASC`)
+    // Older rows (and the legacy save path) have no local_date. The history list shows them,
+    // so the summaries must count them too: fall back to the date part of started_at.
+    .prepare(`SELECT DISTINCT COALESCE(local_date, substr(started_at, 1, 10)) AS local_date FROM workouts WHERE user_id = ? AND status = 'COMPLETED' AND COALESCE(local_date, substr(started_at, 1, 10)) BETWEEN ? AND ? ORDER BY local_date ASC`)
     .bind(userId, from, to)
     .all<{ local_date: string }>();
   return (results ?? []).map((r) => r.local_date);

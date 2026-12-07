@@ -8,6 +8,8 @@ import { Button } from "../ui/Button";
 import { Pilot } from "../ui/Pilot";
 import { Skeleton } from "../ui/Misc";
 import { toast } from "../ui/Toast";
+import MeasureBlock, { type MeasureData } from "./MeasureBlock";
+import type { LifeCoachState } from "@/lib/coach/lifecoach";
 
 interface Pending {
   id: string;
@@ -36,8 +38,9 @@ function Scale({ label, value, onChange, low, high }: { label: string; value: nu
 
 export default function CheckinFlow({ lang }: { lang: Lang }) {
   const router = useRouter();
-  const [data, setData] = useState<{ analysis: CheckinAnalysis; checkin: unknown; pending: Pending | null } | null>(null);
-  const [answers, setAnswers] = useState<{ energy: number | null; hunger: number | null; sleep: number | null; stress: number | null; note: string; workoutsNextWeek: number | null }>({ energy: null, hunger: null, sleep: null, stress: null, note: "", workoutsNextWeek: null });
+  const [data, setData] = useState<{ analysis: CheckinAnalysis; checkin: unknown; pending: Pending | null; lifeCoach?: LifeCoachState | null; measurements?: { weight: MeasureData["weight"]; waist: MeasureData["waist"] } } | null>(null);
+  const [measureClosed, setMeasureClosed] = useState(false);
+  const [answers, setAnswers] = useState<{ energy: number | null; hunger: number | null; sleep: number | null; stress: number | null; readiness: number | null; note: string; workoutsNextWeek: number | null }>({ energy: null, hunger: null, sleep: null, stress: null, readiness: null, note: "", workoutsNextWeek: null });
   const [busy, setBusy] = useState(false);
   const [resolved, setResolved] = useState<"APPROVED" | "REJECTED" | null>(null);
 
@@ -80,8 +83,31 @@ export default function CheckinFlow({ lang }: { lang: Lang }) {
     router.refresh();
   }
 
+  const lc = data.lifeCoach;
+  const measure: MeasureData | null =
+    !measureClosed && lc?.prompt && data.measurements && (lc.prompt.needWeight || lc.prompt.needWaist)
+      ? { mode: lc.prompt.mode, needWeight: lc.prompt.needWeight, needWaist: lc.prompt.needWaist, weight: data.measurements.weight, waist: data.measurements.waist }
+      : null;
+  // During the opening 48 hours the screen is only about the starting point; the first
+  // weekly check-in comes on the user's day.
+  if (lc?.baseline.active && !lc.weekly.open) {
+    return (
+      <div className="space-y-5">
+        {measure ? (
+          <MeasureBlock lang={lang} d={measure} onDone={() => { setMeasureClosed(true); load(); }} />
+        ) : (
+          <section className="rounded-card bg-surface p-4 shadow-lift">
+            <div className="flex items-center gap-2 font-semibold"><Check size={18} className="text-sage" /> {L(lang, "נקודת ההתחלה נשמרה", "Starting point saved")}</div>
+          </section>
+        )}
+        <p className="text-sm text-muted">{L(lang, "הבדיקה השבועית הראשונה תגיע ביום שבחרת בהגדרות (ברירת מחדל: ראשון בבוקר).", "Your first weekly check-in comes on the day set in Settings (default: Sunday morning).")}</p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5">
+      {measure && <MeasureBlock lang={lang} d={measure} onDone={() => { setMeasureClosed(true); load(); }} />}
       <section className="rounded-card bg-surface p-4 shadow-lift">
         <h2 className="mb-2 font-bold">{L(lang, "מה קרה השבוע", "What happened this week")}</h2>
         <ul className="space-y-1.5 text-[15px] leading-relaxed">
@@ -155,7 +181,8 @@ export default function CheckinFlow({ lang }: { lang: Lang }) {
       {!data.checkin ? (
         <section className="space-y-5 rounded-card bg-surface p-4 shadow-lift">
           <h2 className="font-bold">{L(lang, "כמה שאלות קצרות", "A few quick questions")}</h2>
-          <Scale label={L(lang, "אנרגיה השבוע", "Energy this week")} value={answers.energy} onChange={(v) => setAnswers({ ...answers, energy: v })} low={L(lang, "נמוכה", "low")} high={L(lang, "גבוהה", "high")} />
+          <Scale label={L(lang, "אנרגיה ועייפות השבוע", "Energy / fatigue this week")} value={answers.energy} onChange={(v) => setAnswers({ ...answers, energy: v })} low={L(lang, "עייף מאוד", "exhausted")} high={L(lang, "מלא אנרגיה", "energised")} />
+          <Scale label={L(lang, "מוכנות לאימון", "Ready to train")} value={answers.readiness} onChange={(v) => setAnswers({ ...answers, readiness: v })} low={L(lang, "לא מוכן", "not ready")} high={L(lang, "מוכן לגמרי", "fully ready")} />
           <Scale label={L(lang, "רעב", "Hunger")} value={answers.hunger} onChange={(v) => setAnswers({ ...answers, hunger: v })} low={L(lang, "כמעט לא", "barely")} high={L(lang, "כל הזמן", "constant")} />
           <Scale label={L(lang, "איכות שינה", "Sleep quality")} value={answers.sleep} onChange={(v) => setAnswers({ ...answers, sleep: v })} low={L(lang, "גרועה", "poor")} high={L(lang, "מצוינת", "great")} />
           <Scale label={L(lang, "סטרס", "Stress")} value={answers.stress} onChange={(v) => setAnswers({ ...answers, stress: v })} low={L(lang, "רגוע", "calm")} high={L(lang, "גבוה", "high")} />
