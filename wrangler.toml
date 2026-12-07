@@ -3,7 +3,9 @@ compatibility_date = "2024-09-25"
 compatibility_flags = ["nodejs_compat"]
 pages_build_output_dir = ".vercel/output/static"
 
-# D1 database binding - isolated Preview database
+# D1 database binding.
+# ⚠️ PRODUCTION DATABASE. The name "fitpilot_db_preview" is historical: this is NOT an
+# isolated preview. Never run experiments or untested migrations against it.
 [[d1_databases]]
 binding = "DB"
 database_name = "fitpilot_db_preview"
@@ -26,4 +28,4 @@ binding = "AI"
 # CRON_SECRET) are set with `wrangler pages secret put` — see DEPLOY.md.
 [vars]
 AUTH_TRUST_HOST = "true"
-VAPID_SUBJECT = "mailto:fitpilot@example.com"
+VAPID_SUBJECT = "https://fitpilot.pages.dev"

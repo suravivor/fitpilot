@@ -10,6 +10,7 @@ export interface FoodLite {
   units?: string | null;
   alcohol_per_100?: number | null;
   source?: string | null;
+  verified?: number | null;
   user_id?: string | null;
 }
 
@@ -39,7 +40,7 @@ export function slotNow(): Slot {
 export function sourceLabel(src: string | null | undefined, lang: "he" | "en"): string {
   switch (src) {
     case "OFF":
-      return lang === "he" ? "ברקוד · Open Food Facts" : "Barcode · Open Food Facts";
+      return lang === "he" ? "ברקוד · Open Food Facts (© Open Food Facts contributors, ODbL) · לא מאומת" : "Barcode · Open Food Facts (© Open Food Facts contributors, ODbL) · unverified";
     case "USER":
       return lang === "he" ? "המזון שלי" : "My food";
     case "MOH":

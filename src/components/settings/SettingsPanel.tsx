@@ -249,6 +249,32 @@ export default function SettingsPanel({
           <Toggle label={L(lang, "תזכורת שקילה", "Weigh-in reminder")} desc={L(lang, "בבוקר, לכל היותר פעם בשבוע", "Mornings, at most weekly")} on={(s as { weigh_reminders?: number }).weigh_reminders !== 0} onChange={(v) => set("weigh_reminders" as never, (v ? 1 : 0) as never, "weighReminders")} />
           <Toggle label={L(lang, "בדיקה שבועית ושקילה", "Weekly check-in & weigh-in")} on={s.checkin_reminders === 1} onChange={(v) => set("checkin_reminders", v ? 1 : 0, "checkinReminders")} />
         </div>
+        <label className="mt-3 block text-sm">
+          <span className="mb-1 block text-xs text-muted">{L(lang, "יום הבדיקה השבועית (מדידות, שאלות קצרות וסיכום)", "Weekly check-in day (measurements, short questions, summary)")}</span>
+          <select
+            value={s.checkin_day ?? 0}
+            onChange={(e) => set("checkin_day", Number(e.target.value), "checkinDay")}
+            className="h-11 w-full rounded-[12px] border border-line bg-paper px-3"
+            data-testid="checkin-day"
+          >
+            {(lang === "he" ? ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"] : ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]).map((d, i) => (
+              <option key={i} value={i}>
+                {lang === "he" ? `יום ${d}` : d}
+                {i === 0 ? L(lang, " (ברירת מחדל)", " (default)") : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="mt-3 block text-sm">
+          <span className="mb-1 block text-xs text-muted">{L(lang, "שעת הבדיקה השבועית (ריק = שעה אחרי פתיחת היום)", "Weekly check-in time (empty = an hour after the morning brief)")}</span>
+          <input
+            type="time"
+            value={(s as { checkin_time?: string | null }).checkin_time ?? ""}
+            onChange={(e) => set("checkin_time" as never, (e.target.value || null) as never, "checkinTime")}
+            className="ltr h-11 w-full rounded-[12px] border border-line bg-paper px-3"
+            data-testid="checkin-time"
+          />
+        </label>
         <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
           {([
             ["morning_time", "morningTime", L(lang, "פתיחת יום", "Morning brief"), "08:00"],

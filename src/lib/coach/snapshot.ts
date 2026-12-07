@@ -1,6 +1,7 @@
 // The coach's view of one person, built only from stored data.
 // Every number the coach (or the language model) ever mentions comes from
 // here — nothing is estimated by the model.
+import { suggestWaterGoal, waterGoalToday } from "../hydration";
 import { applyDayOverride, getDayOverride } from "@/lib/repo/day-target";
 import { getActiveGoal, getActiveNutritionTarget, getOrCreateSettings, listWeightEntries, type Goal, type NutritionTarget } from "../db";
 import { getDailyTotals, getDiary, totalsOf, type DayTotals, type Totals } from "../repo/meals";
@@ -143,7 +144,14 @@ export async function buildSnapshot(
     workoutDates: wDates,
     consecutiveTrainingDays: streak,
     habitsToday: habits[0] ?? null,
-    waterGoalMl: (settings as Snapshot["settings"]).water_goal_ml ?? 2500,
+    // Personal, careful hydration goal (lib/hydration.ts): the user's own goal wins; otherwise a weight/activity
+    // suggestion, none at all under a reported medical limit; +500 ml on a workout day.
+    waterGoalMl: waterGoalToday(
+      (settings as Snapshot["settings"]).water_goal_ml ?? 2500,
+      (settings as { water_goal_custom?: number }).water_goal_custom === 1,
+      suggestWaterGoal({ weightKg: lastW?.kg ?? null, activityLevel: u.profile.activity_level, healthNotes: [u.profile.allergies, u.profile.dietary_prefs].filter(Boolean).join(" ") || null }),
+      wDates.includes(today)
+    ),
     settings: settings as Snapshot["settings"],
     commitments,
     memory,

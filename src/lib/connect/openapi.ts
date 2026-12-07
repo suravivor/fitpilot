@@ -48,6 +48,7 @@ export function openApiDocument(baseUrl: string) {
   const paths: Json = {
     "/api/connect/v1/probe": {
       get: {
+        operationId: "probe",
         summary: "Temporary Bearer probe (no data). Returns ok when the probe token is sent in Authorization: Bearer.",
         security: [{ bearer: [] }],
         responses: { "200": { description: "Probe token accepted", content: { "application/json": { example: { ok: true, service: "fitpilot", scope: "connect:probe", expiresAt: "2026-12-09T21:00:00.000Z" } } } }, "401": errors["401"] },
@@ -58,6 +59,7 @@ export function openApiDocument(baseUrl: string) {
     const shape = (t.input as z.AnyZodObject).shape as Record<string, z.ZodTypeAny>;
     paths[`/api/connect/v1/tools/${t.name}`] = {
       get: {
+        operationId: t.name,
         summary: t.summary,
         "x-required-scope": t.scope,
         security: [{ bearer: [t.scope] }],
@@ -72,6 +74,7 @@ export function openApiDocument(baseUrl: string) {
   for (const t of REPORT_TOOLS) {
     paths[`/api/connect/v1/tools/${t.name}`] = {
       post: {
+        operationId: t.name,
         summary: t.summary,
         "x-required-scope": t.scope,
         security: [{ bearer: [t.scope] }],
@@ -83,6 +86,7 @@ export function openApiDocument(baseUrl: string) {
   for (const t of PROPOSE_TOOLS) {
     paths[`/api/connect/v1/tools/${t.name}`] = {
       post: {
+        operationId: t.name,
         summary: t.summary,
         "x-required-scope": t.scope,
         security: [{ bearer: [t.scope] }],

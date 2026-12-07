@@ -18,4 +18,21 @@ interface CloudflareEnv {
   /** Override the Workers AI model ids without a code change. */
   VISION_MODEL?: string;
   COACH_MODEL?: string;
+  /** Comma-separated owner e-mails allowed into /admin. */
+  ADMIN_EMAILS?: string;
+  /** FitPilot Connect (optional assistant access). OFF unless exactly "true". */
+  CONNECT_ENABLED?: string;
+  /** Temporary Bearer probe: SHA-256 hex of the probe token, and its ISO expiry. */
+  CONNECT_PROBE_SHA256?: string;
+  CONNECT_PROBE_EXPIRES?: string;
+  /** Local testing only: adds an x-fitpilot-d1-queries header to Connect responses. */
+  CONNECT_DEBUG?: string;
+  /** Sign in with Google (link to an existing account). Optional — the buttons stay hidden until both are set. */
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  /** Sign in with Apple. Services ID, Team ID, Key ID and the .p8 private key (PEM). Optional. */
+  APPLE_SERVICES_ID?: string;
+  APPLE_TEAM_ID?: string;
+  APPLE_KEY_ID?: string;
+  APPLE_PRIVATE_KEY?: string;
 }

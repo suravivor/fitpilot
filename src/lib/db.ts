@@ -973,6 +973,7 @@ export async function saveCheckIn(
     trainingCompletionPct?: number | null;
     nutritionAdherencePct?: number | null;
     freeTextFeedback?: string | null;
+    readinessLevel?: number | null; // migration 0011
   }
 ): Promise<CheckIn> {
   const id = newId("ci");
@@ -995,6 +996,10 @@ export async function saveCheckIn(
       data.freeTextFeedback ?? null
     )
     .run();
+  if (data.readinessLevel != null) {
+    // Separate statement so a check-in is never lost if migration 0011 isn't applied yet.
+    await db.prepare(`UPDATE check_ins SET readiness_level = ? WHERE id = ?`).bind(data.readinessLevel, id).run().catch(() => undefined);
+  }
   const row = await db.prepare(`SELECT * FROM check_ins WHERE id = ?`).bind(id).first<CheckIn>();
   if (!row) throw new Error("Check-in creation failed");
   return row;
@@ -1163,6 +1168,10 @@ export interface UserSettings {
   max_daily_notifications?: number;
   theme?: string;
   water_goal_ml?: number;
+  // Life Coach (migration 0011). Optional: the app runs before the migration with defaults.
+  checkin_day?: number;
+  measure_snooze_until?: string | null;
+  checkin_skipped_cycle?: string | null;
 }
 
 export async function getOrCreateSettings(db: D1Database, userId: string): Promise<UserSettings> {

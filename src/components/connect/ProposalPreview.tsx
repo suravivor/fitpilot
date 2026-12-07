@@ -103,8 +103,11 @@ export function ProposalPreview({ p }: { p: PreviewProposal }) {
       )}
       {p.kind === "weight" && (
         <div>
-          <span className="font-semibold">{v.kg} ק"ג</span> · {v.date}
-          {v.previousKg != null && <span className="block text-xs text-muted">שקילה קודמת: {v.previousKg} ק"ג</span>}
+          {v.kg != null && <span className="font-semibold">{v.kg} ק"ג</span>}
+          {v.kg != null && v.waistCm != null && " · "}
+          {v.waistCm != null && <span className="font-semibold">היקף מותניים {v.waistCm} ס"מ</span>} · {v.date}
+          {v.kg != null && v.previousKg != null && <span className="block text-xs text-muted">שקילה קודמת: {v.previousKg} ק"ג</span>}
+          {v.waistCm != null && v.previousWaistCm != null && <span className="block text-xs text-muted">היקף קודם: {v.previousWaistCm} ס"מ</span>}
           {v.unusualChange && <span className="block text-xs font-semibold text-coral-strong">שינוי חריג של יותר מ-3 ק"ג. כדאי לוודא שהמספר נכון.</span>}
         </div>
       )}

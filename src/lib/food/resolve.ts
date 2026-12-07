@@ -52,7 +52,7 @@ export async function resolveItems(db: D1Database, userId: string, items: LogIte
     if (it.foodId && !food) throw new UnresolvedItemError(it.name);
     if (food) {
       const m = macrosFor(food, it.grams);
-      const source: FoodSource = food.user_id ? "USER_FOOD" : food.source === "OFF" ? "OFF" : "DB";
+      const source: FoodSource = food.source === "OFF" ? "OFF" : food.user_id ? "USER_FOOD" : "DB";
       return {
         food_item_id: food.id,
         food_name: it.name || food.name,

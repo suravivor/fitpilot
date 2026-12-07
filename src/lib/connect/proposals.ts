@@ -11,7 +11,7 @@ import { canonicalJson, sha256Hex } from "./crypto";
 import { PROPOSAL_TTL_HOURS } from "./config";
 import { logItemSchema, resolveItems, UnresolvedItemError } from "@/lib/food/resolve";
 import { totalsOf } from "@/lib/repo/meals";
-import { listWeightEntries } from "@/lib/db";
+import { addBodyMeasurement, listWeightEntries } from "@/lib/db";
 import { getHabits } from "@/lib/repo/coach";
 import { FutureDateError, logMeal, logWater, logWeight, logWorkout, workoutSetSchema, type Actor } from "@/lib/logging";
 import { isValidDateStr, todayLocal } from "@/lib/time";
@@ -53,7 +53,8 @@ export const proposalSchemas = {
       });
     }),
   water: z.object({ clientRequestId, date: localDate.optional(), ml: z.number().int().min(50).max(3000) }),
-  weight: z.object({ clientRequestId, date: localDate.optional(), kg: z.number().min(25).max(350) }),
+  // Weigh-in and/or waist (Life Coach weekly event). At least one of the two (checked in preview).
+  weight: z.object({ clientRequestId, date: localDate.optional(), kg: z.number().min(25).max(350).optional(), waistCm: z.number().min(40).max(250).optional() }),
   workout: z.object({
     clientRequestId,
     date: localDate.optional(),
@@ -105,7 +106,7 @@ export interface ProposalRow {
 const r1 = (n: number) => Math.round(n);
 
 export class ProposalValidationError extends Error {
-  constructor(public code: "UNMATCHED_ITEMS" | "FUTURE_DATE" | "ENTRY_NOT_FOUND" | "INCONSISTENT_MACROS" | "NO_CHANGES" | "CONFLICT" | "NOT_FOUND", public details: Record<string, unknown>) {
+  constructor(public code: "UNMATCHED_ITEMS" | "FUTURE_DATE" | "EMPTY" | "ENTRY_NOT_FOUND" | "INCONSISTENT_MACROS" | "NO_CHANGES" | "CONFLICT" | "NOT_FOUND", public details: Record<string, unknown>) {
     super(code);
   }
 }
@@ -174,15 +175,21 @@ async function buildPreview(db: D1Database, a: Actor, kind: ProposalKind, input:
   }
   if (kind === "weight") {
     const w = input as ProposalInput<"weight">;
+    if (w.kg == null && w.waistCm == null) throw new ProposalValidationError("EMPTY", { message: "kg and/or waistCm is required" });
     const date = w.date ?? today;
     if (date > today) throw new ProposalValidationError("FUTURE_DATE", {});
     const entries = await listWeightEntries(db, a.userId, 30);
-    const sameDay = entries.filter((e) => e.measured_at.slice(0, 10) === date);
+    const sameDay = w.kg != null ? entries.filter((e) => e.measured_at.slice(0, 10) === date) : [];
     const last = entries[0];
-    const jump = last ? Math.abs(w.kg - last.value_kg) : 0;
+    const jump = last && w.kg != null ? Math.abs(w.kg - last.value_kg) : 0;
+    const waist = await db
+      .prepare(`SELECT value_cm, substr(measured_at, 1, 10) AS d FROM body_measurements WHERE user_id = ? AND measurement_type = 'waist' ORDER BY measured_at DESC LIMIT 1`)
+      .bind(a.userId)
+      .first<{ value_cm: number; d: string }>();
+    const waistSameDay = w.waistCm != null && waist?.d === date ? [{ type: "waist", cm: waist.value_cm }] : [];
     return {
-      preview: { date, kg: w.kg, previousKg: last?.value_kg ?? null, unusualChange: jump > 3 },
-      duplicates: sameDay.map((e) => ({ type: "weight", kg: e.value_kg })),
+      preview: { date, kg: w.kg ?? null, previousKg: last?.value_kg ?? null, unusualChange: jump > 3, waistCm: w.waistCm ?? null, previousWaistCm: waist?.value_cm ?? null },
+      duplicates: [...sameDay.map((e) => ({ type: "weight", kg: e.value_kg })), ...waistSameDay],
     };
   }
   const w = input as ProposalInput<"workout">;
@@ -358,8 +365,14 @@ async function execute(db: D1Database, a: Actor, p: ProposalRow): Promise<string
   }
   if (p.kind === "weight") {
     const w = proposalSchemas.weight.parse(raw);
-    const { entry } = await logWeight(db, a, { valueKg: w.kg, measuredAt: w.date, note: "via assistant (approved)" });
-    return entry.id;
+    let id: string | null = null;
+    if (w.kg != null) id = (await logWeight(db, a, { valueKg: w.kg, measuredAt: w.date, note: "via assistant (approved)" })).entry.id;
+    if (w.waistCm != null) {
+      const date = w.date ?? todayLocal(a.tz);
+      const m = await addBodyMeasurement(db, a.userId, "waist", w.waistCm, date);
+      id ??= m.id;
+    }
+    return id;
   }
   const w = proposalSchemas.workout.parse(raw);
   const startedAt = w.date && w.date !== todayLocal(a.tz) ? `${w.date}T12:00:00.000Z` : undefined;

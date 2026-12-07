@@ -4,6 +4,7 @@ import { fail, json, readJson, withViewer } from "@/lib/api";
 import { connectEnabled } from "@/lib/connect/config";
 import { decideProposal } from "@/lib/connect/proposals";
 import { audit } from "@/lib/connect/audit";
+import { isSameOrigin } from "@/lib/connect/origin";
 
 export const runtime = "edge";
 
@@ -13,6 +14,8 @@ const schema = z.object({ decision: z.enum(["approve", "reject"]) }).strict();
 
 export const POST = withViewer<{ id: string }>(async ({ viewer, req, params }) => {
   if (!connectEnabled()) return fail("CONNECT_DISABLED", 404);
+  // Same guard as the key routes: only FitPilot's own pages can approve or reject.
+  if (!isSameOrigin(req)) return fail("FORBIDDEN_ORIGIN", 403);
   const { decision } = await readJson(req, schema);
   const db = getDb();
   const r = await decideProposal(db, viewer, params.id, decision);

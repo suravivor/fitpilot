@@ -6,12 +6,13 @@ import { L } from "@/lib/i18n-inline";
 import AppShell, { PageHeader } from "@/components/AppShell";
 import MaskedEmail from "@/components/settings/MaskedEmail";
 import SettingsPanel from "@/components/settings/SettingsPanel";
+import SignInMethods from "@/components/settings/SignInMethods";
 import Link from "next/link";
 import { connectEnabled } from "@/lib/connect/config";
 
 export const runtime = "edge";
 
-export default async function SettingsPage() {
+export default async function SettingsPage({ searchParams }: { searchParams?: { signin?: string } }) {
   const viewer = await requirePageViewer();
   const lang = viewer.locale;
   const db = getDb();
@@ -33,6 +34,7 @@ export default async function SettingsPage() {
           <span aria-hidden className="text-muted">‹</span>
         </Link>
       )}
+      <SignInMethods lang={lang} message={searchParams?.signin ?? null} />
       <SettingsPanel
         lang={lang}
         name={viewer.displayName ?? ""}

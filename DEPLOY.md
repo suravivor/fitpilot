@@ -6,22 +6,17 @@
 
 ## 1. מיגרציה למסד הנתונים (D1)
 
-במחשב עם Node מותקן, מתוך תיקיית הפרויקט:
+> ⚠️ **מסד הנתונים `fitpilot_db_preview` הוא מסד ה-Production האמיתי.** השם היסטורי, והוא לא סביבת Preview מבודדת. לא מריצים עליו ניסויים או מיגרציות שלא נבדקו.
+
+מיגרציה ל-Production רק דרך הסקריפט המוגן:
 
 ```bash
-npm ci
-npx wrangler login
-npx wrangler d1 migrations apply fitpilot_db --remote
+npm run db:migrate:prod:check   # קריאה בלבד: מוודא יעד ומציג מיגרציות ממתינות
+npm run db:migrate:prod         # גיבוי מלא לתיקיית הבית, ואז הרצה. נעצר אם הגיבוי נכשל
 ```
 
-יוחלו המיגרציות החדשות:
-- `0005_fitpilot2_coach_platform.sql` – טבלאות המאמן, ההתראות, ההרגלים, התוכניות, ושדות חדשים. כולל השלמת "תאריך מקומי" לארוחות קיימות.
-- `0006_seed_food_reference.sql` – 118 מזונות נפוצים (ערכי ייחוס ל-100 גרם).
-- `0007_auth_attempts.sql` – טבלה להגבלת ניסיונות התחברות שגויים (ענף `free-compat`).
-
-> בלי טרמינל? אפשר להדביק את תוכן שני הקבצים (לפי הסדר) ב-Cloudflare ← D1 ← fitpilot_db ← Console. במקרה כזה הריצו גם:
-> `INSERT INTO d1_migrations (name) VALUES ('0005_fitpilot2_coach_platform.sql'), ('0006_seed_food_reference.sql'), ('0007_auth_attempts.sql');`
-> כדי ש-wrangler לא ינסה להריץ אותן שוב בעתיד.
+הסקריפט לא פורס. קודם מריצים את המיגרציה, ורק אחר כך פורסים את הקוד שמשתמש בה.
+מיגרציות מוסיפות בלבד: אין DROP, אין שינוי שמות ואין מחיקת נתונים.
 
 ## 2. מפתחות להתראות ולתזמון
 

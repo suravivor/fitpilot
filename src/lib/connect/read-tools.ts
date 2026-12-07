@@ -514,6 +514,25 @@ const getWeeklySummary: ReadTool = {
   text: ((d: WeeklyData) => [`סיכום שבועי (${d.from}–${d.to}):`, ...d.summary, d.suggestion ? `הצעת יעד מ-FitPilot: ${fmt(d.suggestion.calories)} קק"ל. ${d.suggestion.reason} (מאשרים רק בבדיקה השבועית באפליקציה.)` : ""].filter(Boolean).join("\n")) as (d: never) => string,
 };
 
+function lifeCoachBrief(lc: import("@/lib/coach/lifecoach").LifeCoachState | null) {
+  if (!lc) return null;
+  const needs = (w: boolean, c: boolean) => [w ? "weight" : null, c ? "waist" : null].filter(Boolean) as string[];
+  return {
+    opening: lc.baseline.active ? { active: true, needs: needs(lc.baseline.needWeight, lc.baseline.needWaist) } : { active: false, needs: [] as string[] },
+    weekly: {
+      eventDate: lc.weekly.eventDate,
+      nextEventDate: lc.weekly.nextEventDate,
+      open: lc.weekly.open,
+      followUpDay: lc.weekly.isFollowUpDay,
+      done: lc.weekly.done,
+      skipped: lc.weekly.skipped,
+      skipReason: lc.weekly.skipReason,
+      needs: lc.weekly.open ? needs(lc.weekly.needWeight, lc.weekly.needWaist) : ([] as string[]),
+    },
+    snoozedByUser: lc.snoozed,
+  };
+}
+
 type BriefingData = Awaited<ReturnType<typeof briefing>>;
 async function briefing(ctx: ToolCtx, kind: "morning" | "evening" | "weekly") {
   const s = await ctx.snapshot();
@@ -538,8 +557,10 @@ async function briefing(ctx: ToolCtx, kind: "morning" | "evening" | "weekly") {
     appNotificationsRecently: sentToday,
     // One coach, one voice: what FitPilot already showed/sent today, what's pending, last action.
     coordination: await coordinationState(ctx.db, ctx.viewer.userId, new Date(ctx.now.getTime() - s.minutes * 60_000)),
+    // Life Coach: the opening measurements and the weekly event, so a conversation never re-asks.
+    checkin: lifeCoachBrief((await ctx.extras()).lifeCoach ?? null),
     guidance:
-      "FitPilot's coach is the professional source of truth. Do not repeat reminders listed in coordination (coachMessagesToday/pushSentToday). After you deliver one yourself, call report_delivery so the in-app coach skips it. Pass relevant constraints/events with propose_context (never chat transcripts). Facts come from FitPilot; label estimates as estimates.",
+      "FitPilot's coach is the professional source of truth. While you are the user's active assistant, FitPilot does not send its own pushes: coordination.toDeliver lists the coach messages waiting for you — deliver each at most once, in your own words, outside the user's quiet hours, then call report_delivery with its topic. Do not repeat reminders listed in coordination (coachMessagesToday/pushSentToday). After you deliver one yourself, call report_delivery so the in-app coach skips it. Pass relevant constraints/events with propose_context (never chat transcripts). Facts come from FitPilot; label estimates as estimates. Weekly check-in: ask only for what checkin.needs lists; send weight/waist with propose_weight (kg and/or waistCm) for in-app approval, then report_delivery topic 'checkin' (or 'weigh_in' for opening measurements). If checkin.done or checkin.skipped, don't ask.",
   };
 }
 const getBriefing: ReadTool = {
@@ -554,7 +575,15 @@ const getBriefing: ReadTool = {
       todayText(d.today),
       `7 ימים: ${d.nutrition7d.loggedDays} ימים מתועדים, ממוצע ${fmt(d.nutrition7d.averages.calories)} קק"ל ו-${fmt(d.nutrition7d.averages.protein)} ג׳ חלבון, ${d.nutrition7d.offTargetDays} ימים מחוץ ליעד.`,
       d.anomalies.length ? `לתשומת לב: ${d.anomalies.join(", ")}` : "",
-      `תיאום: המאמן כבר הציג היום ${d.coordination.coachMessagesToday.length} הודעות ושלח ${d.coordination.pushSentToday.length} התראות${d.coordination.pushSentToday.length ? ` (${d.coordination.pushSentToday.map((n) => n.kind).join(", ")})` : ""}. אל תחזרי עליהן.${d.coordination.assistantDeliveredToday.length ? ` כבר מסרת היום: ${d.coordination.assistantDeliveredToday.join(", ")}.` : ""} הצעות ממתינות לאישור: ${d.coordination.proposals.pending}.`,
+      `תיאום: המאמן כבר הציג היום ${d.coordination.coachMessagesToday.length} הודעות ושלח ${d.coordination.pushSentToday.length} התראות${d.coordination.pushSentToday.length ? ` (${d.coordination.pushSentToday.map((n) => n.kind).join(", ")})` : ""}. אל תחזרי עליהן.${d.coordination.assistantDeliveredToday.length ? ` כבר מסרת היום: ${d.coordination.assistantDeliveredToday.join(", ")}.` : ""} הצעות ממתינות לאישור: ${d.coordination.proposals.pending}.${d.coordination.toDeliver?.length ? ` הודעות מאמן שממתינות שתמסרי: ${d.coordination.toDeliver.map((m: { title: string; topic: string }) => `${m.title} (${m.topic})`).join("; ")}.` : ""}`,
+      d.checkin?.opening.active ? `מדידות פתיחה (48 השעות הראשונות): חסר ${d.checkin.opening.needs.map((n) => (n === "weight" ? "משקל" : "היקף מותניים")).join(" ו")}.` : "",
+      d.checkin?.weekly.open
+        ? `בדיקה שבועית פתוחה${d.checkin.weekly.followUpDay ? " (יום המשך)" : " היום"}${d.checkin.weekly.needs.length ? `, חסר: ${d.checkin.weekly.needs.map((n) => (n === "weight" ? "משקל" : "היקף מותניים")).join(" ו")}` : ""}.`
+        : d.checkin?.weekly.done
+          ? "הבדיקה השבועית כבר הושלמה. אל תשאלי שוב."
+          : d.checkin?.weekly.skipped
+            ? "הבדיקה השבועית הנוכחית דולגה. אל תשאלי השבוע."
+            : "",
       d.week ? [`סיכום שבועי:`, ...d.week.summary].join("\n") : "",
     ].filter(Boolean).join("\n")) as (d: never) => string,
 };
