@@ -112,7 +112,8 @@ export async function coordinationState(db: D1Database, userId: string, dayStart
         // assistant phrases the coach's decision — never a bare sentence it has to guess the reason for.
         decision = data.decision ?? null;
       } catch {}
-      return { eventId: m.dedupe_key!, topic: topicOf(m.dedupe_key!)!, title, body: rest.join("\n"), url, createdAt: m.created_at, decision };
+      // Only messages that came from the decision layer carry `decision` (older items keep their exact shape).
+      return { eventId: m.dedupe_key!, topic: topicOf(m.dedupe_key!)!, title, body: rest.join("\n"), url, createdAt: m.created_at, ...(decision ? { decision } : {}) };
     });
   return {
     toDeliver,
