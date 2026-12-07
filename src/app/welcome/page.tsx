@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { getDb } from "@/lib/cf";
 import { getPublishedLanding } from "@/lib/landing/repo";
 import LandingView from "@/components/landing/LandingView";
+import { providerConfig } from "@/lib/oauth/flow";
 
 export const runtime = "edge";
 // Published content is read on each request (one D1 query) so a publish in
@@ -29,5 +30,5 @@ function db(): D1Database | null {
 
 export default async function WelcomePage() {
   const { content } = await getPublishedLanding(db());
-  return <LandingView content={content} />;
+  return <LandingView content={content} google={!!providerConfig("google")} />;
 }

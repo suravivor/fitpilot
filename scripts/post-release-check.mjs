@@ -90,6 +90,9 @@ const gl = await fetch(`${APP_URL}/api/oauth/google/start?mode=login`, { redirec
 const gs = await fetch(`${APP_URL}/api/oauth/google/start?mode=signup`, { redirect: "manual" }).catch(() => null);
 const googleOn = !!gl && gl.status >= 300 && gl.status < 400;
 check(googleOn ? gs?.status >= 300 && gs?.status < 400 && String(gs.headers.get("location")).startsWith("https://accounts.google.com/") : gs?.status === 404, `Google sign-up ${googleOn ? "starts (redirects to Google)" : "off, as Google is not configured"}`);
+const wl = await get("/welcome");
+const wlText = wl?.ok ? await wl.text() : "";
+check(wl?.status === 200 && (googleOn ? wlText.includes("landing-google") : !wlText.includes("landing-google")), `landing page ${googleOn ? "offers “המשך עם Google”" : "has no Google button (not configured)"}`);
 const su = await get("/signup");
 check(su?.status === 200 && (!googleOn || (await su.text()).includes("המשך עם Google")), `/signup → ${su?.status ?? "no answer"}${googleOn ? " with “המשך עם Google”" : ""}`);
 

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Bell, Camera, Check, Dumbbell, Egg, LineChart, MessageCircle, Sun, Utensils } from "lucide-react";
 import { Pilot } from "@/components/ui/Pilot";
+import GoogleMark from "@/components/auth/GoogleMark";
 import { CalorieGauge, MacroLine, ProteinBar } from "@/components/ui/Rings";
 import { publicView, STATUS_LABEL, type LandingContent, type SectionKey } from "@/lib/landing/schema";
 
@@ -84,7 +85,11 @@ function ChatFigure({ withInstinct }: { withInstinct: boolean }) {
   );
 }
 
-export default function LandingView({ content, preview = false }: { content: LandingContent; preview?: boolean }) {
+/**
+ * google: Google sign-in/sign-up is configured on the server. The button is code, not editable content, so it
+ * appears whenever Google works and disappears if it is switched off — whatever text was published.
+ */
+export default function LandingView({ content, preview = false, google = false }: { content: LandingContent; preview?: boolean; google?: boolean }) {
   const v = publicView(content);
   const instinctShown = v.sections.includes("instinct");
 
@@ -114,6 +119,15 @@ export default function LandingView({ content, preview = false }: { content: Lan
             <Cta href={v.hero.primaryCta.href} label={v.hero.primaryCta.label} primary />
             {v.hero.secondaryCta && <Cta href={v.hero.secondaryCta.href} label={v.hero.secondaryCta.label} />}
           </div>
+          {google && (
+            <div className="mt-4 max-w-[420px]" data-testid="landing-google">
+              <a href="/api/oauth/google/start?mode=signup" className="flex h-14 w-full items-center justify-center rounded-[16px] border border-line bg-surface text-lg font-semibold">
+                <GoogleMark />
+                המשך עם Google
+              </a>
+              <p className="mt-2 text-sm text-muted">פתיחת חשבון בלחיצה אחת, בלי סיסמה. כבר חיברת את Google לחשבון קיים? אותו כפתור מכניס אותך.</p>
+            </div>
+          )}
         </div>
         <TodayFigure />
       </section>
