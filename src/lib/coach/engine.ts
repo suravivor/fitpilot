@@ -9,7 +9,11 @@
 //  - at most N pushes per day (default 3), at least 2h apart, 1 per run
 //  - every message/notification has a dedupe key → never sent twice
 import { deliveredByAssistant, deliveredTopicsSince } from "./coordination";
-import { getVar } from "../cf";
+import { getEnv, getVar } from "../cf";
+import { decideAll, decisionMessage, isMvpCandidate, whyText, type Decision } from "./decide";
+import { aiDecisionsEnabled, reviewDecision, type TextRunner } from "./decide-ai";
+import { loadDecisionContext } from "./decision-store";
+import { runText } from "../ai/run";
 import { getFoodsByIds } from "../repo/foods";
 import {
   addMessage,
@@ -161,6 +165,52 @@ export interface RunReport {
   generated: string[];
   pushed: string[];
   skipped: Array<{ key: string; reason: string }>;
+  decisions?: Array<{ eventId: string; verdict: string; reasonCode: string; engine: string }>;
+}
+
+const FUTURE_REASONS = ["plan_tomorrow", "trend_over"];
+
+/**
+ * Runs the MVP detectors' events through the decision layer. Non-MVP events (morning brief, evening
+ * summary, check-in, water, weigh-in, progress…) pass through exactly as before.
+ * Optional AI review only with COACH_AI_DECISIONS=on and the existing AI binding; otherwise rules only.
+ */
+export async function applyDecisions(db: D1Database, s: Snapshot, detected: CoachEvent[], runner?: TextRunner | null) {
+  const mvp = detected.filter(isMvpCandidate);
+  const others = detected.filter((e) => !isMvpCandidate(e));
+  if (!mvp.length) return { events: detected, decisions: [] as Decision[], partners: [] as CoachEvent[] };
+  const dc = await loadDecisionContext(db, s);
+  let decisions = decideAll({ s, candidates: mvp, history: dc.history, windowUsed: dc.windowUsed, coveredToday: dc.coveredToday });
+  const run = runner === undefined ? defaultRunner() : runner;
+  if (run) decisions = await Promise.all(decisions.map(async (d) => (await reviewDecision(d, run)).decision));
+  const byKey = new Map(mvp.map((e) => [e.dedupeKey, e]));
+  const partners: CoachEvent[] = [];
+  const spoken: CoachEvent[] = [];
+  for (const d of decisions) {
+    if (d.verdict === "silence") continue;
+    const base = byKey.get(d.eventId)!;
+    const partnerDec = d.merged?.length ? decisions.find((x) => x.eventId === d.merged![0]) : undefined;
+    const partnerEv = partnerDec ? byKey.get(partnerDec.eventId) : undefined;
+    if (partnerEv) partners.push(partnerEv);
+    const msg = decisionMessage(s, d, base, partnerDec && partnerEv ? { d: { ...partnerDec, action: partnerDec.options.send }, e: partnerEv } : undefined);
+    const { options: _o, ...pkg } = d;
+    spoken.push({ ...base, title: msg.title, body: msg.body, data: { ...base.data, decision: { ...pkg, why: whyText(s, d) } } });
+  }
+  return { events: [...others, ...spoken].sort((a, b) => b.priority - a.priority), decisions, partners };
+}
+
+function defaultRunner(): TextRunner | null {
+  try {
+    if (!aiDecisionsEnabled(getVar("COACH_AI_DECISIONS"))) return null;
+    const ai = getEnv().AI;
+    if (!ai) return null;
+    return async (messages) => {
+      const r = await runText(ai, messages, { maxTokens: 220, temperature: 0.1 });
+      return { text: r.text, model: r.model };
+    };
+  } catch {
+    return null;
+  }
 }
 
 /** Deliver due events. `push=false` → in-app inbox only (e.g. when the user opens the app). */
@@ -170,9 +220,22 @@ export async function deliverDue(db: D1Database, s: Snapshot, x: Extras, opts: {
 
   // Learning coach: first close what the user's data already answers, then learn from the last 4 weeks.
   await evaluateOpen(db, s);
-  const events = evaluateNudges(s, x);
-  if (!events.length) return report;
+  const detected = evaluateNudges(s, x);
+  if (!detected.length) return report;
   const learned = await learningState(db, s.userId, s.today);
+  // A topic the user paused (learning) is dropped before any decision, exactly as before.
+  const active = detected.filter((e) => {
+    const tp = topicOf(e.dedupeKey);
+    if (tp && (learned.paused as string[]).includes(tp)) {
+      report.skipped.push({ key: e.dedupeKey, reason: "learned_paused" });
+      return false;
+    }
+    return true;
+  });
+  // Decision layer (MVP: nutrition + workouts): detectors propose, one decision weighs the whole picture.
+  const { events, decisions, partners } = await applyDecisions(db, s, active);
+  report.decisions = decisions.map((d) => ({ eventId: d.eventId, verdict: d.verdict, reasonCode: d.reasonCode, engine: d.engine }));
+  for (const d of decisions) if (d.verdict === "silence") report.skipped.push({ key: d.eventId, reason: `decision:${d.reasonCode}` });
 
   const quietStart = hmToMinutes(s.settings.quiet_hours_start, 22 * 60);
   const quietEnd = hmToMinutes(s.settings.quiet_hours_end, 7 * 60);
@@ -206,8 +269,15 @@ export async function deliverDue(db: D1Database, s: Snapshot, x: Extras, opts: {
       continue;
     }
     report.generated.push(e.dedupeKey);
-    const rec = recommendationFor(e, s);
+    const dec = (e.data as { decision?: Decision }).decision;
+    // Future-oriented advice ("plan tomorrow") is not measured against today's numbers.
+    const rec = dec && FUTURE_REASONS.includes(dec.reasonCode) ? null : recommendationFor(e, s);
     if (rec) await recordRecommendation(db, s.userId, e.dedupeKey, rec, s.today);
+    // A topic folded into this message is tracked too (one message, two recommendations).
+    for (const pe of dec?.merged ? partners.filter((p) => dec.merged!.includes(p.dedupeKey)) : []) {
+      const pr = recommendationFor(pe, s);
+      if (pr) await recordRecommendation(db, s.userId, pe.dedupeKey, pr, s.today);
+    }
 
     if (!opts.push) continue;
     const reason = !keys

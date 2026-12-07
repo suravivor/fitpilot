@@ -18,6 +18,8 @@ interface CloudflareEnv {
   /** Override the Workers AI model ids without a code change. */
   VISION_MODEL?: string;
   COACH_MODEL?: string;
+  /** "on" = optional AI review of coach decisions on the existing AI binding (default off). */
+  COACH_AI_DECISIONS?: string;
   /** Comma-separated owner e-mails allowed into /admin. */
   ADMIN_EMAILS?: string;
   /** FitPilot Connect (optional assistant access). OFF unless exactly "true". */

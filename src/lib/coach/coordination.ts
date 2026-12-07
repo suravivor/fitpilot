@@ -104,8 +104,15 @@ export async function coordinationState(db: D1Database, userId: string, dayStart
     .map((m) => {
       const [title, ...rest] = m.body.split("\n");
       let url: string | null = null;
-      try { url = (JSON.parse(m.data_json ?? "{}") as { url?: string }).url ?? null; } catch {}
-      return { eventId: m.dedupe_key!, topic: topicOf(m.dedupe_key!)!, title, body: rest.join("\n"), url, createdAt: m.created_at };
+      let decision: unknown = null;
+      try {
+        const data = JSON.parse(m.data_json ?? "{}") as { url?: string; decision?: unknown };
+        url = data.url ?? null;
+        // The decision package (verdict, reason, facts with source+date, contexts, action, question…) so the
+        // assistant phrases the coach's decision — never a bare sentence it has to guess the reason for.
+        decision = data.decision ?? null;
+      } catch {}
+      return { eventId: m.dedupe_key!, topic: topicOf(m.dedupe_key!)!, title, body: rest.join("\n"), url, createdAt: m.created_at, decision };
     });
   return {
     toDeliver,

@@ -14,10 +14,11 @@ import { dailyWeights, hasTrend, trendSeries, weeklyRate, MIN_TREND_DAYS } from 
 import { getDiary, getDailyTotals, totalsOf } from "@/lib/repo/meals";
 import { getActiveGoal, getActiveNutritionTarget, listBodyMeasurements, listWeightEntries, computeWeightTrend } from "@/lib/db";
 import { getActivePlan, listPlans, nextPlanDay, listWorkouts, exerciseHistory, lastSessionsFor, recentMuscleLoad, workoutDates } from "@/lib/repo/workouts";
-import { getHabits, listCommitments, listMessages, listNotifications } from "@/lib/repo/coach";
+import { getHabits, listCommitments, listMessages, listNotifications, type MemoryItem } from "@/lib/repo/coach";
+import { decisionOutcomes } from "@/lib/coach/decision-store";
 import { searchFoods, lookupBarcode } from "@/lib/repo/foods";
 import { isWorking, recommendNext, muscleRecovery, overallReadiness, volume } from "@/lib/training/progression";
-import { addDays, isValidDateStr, localDate, localMinutes, localTime, weekStart } from "@/lib/time";
+import { addDays, isValidDateStr, localDate, localMinutes, localTime, sqlTime, weekStart } from "@/lib/time";
 
 export interface ReadTool<S extends z.ZodTypeAny = z.ZodTypeAny> {
   name: string;
@@ -536,6 +537,18 @@ function lifeCoachBrief(lc: import("@/lib/coach/lifecoach").LifeCoachState | nul
   };
 }
 
+function activeContextsBrief(memory: MemoryItem[]) {
+  return memory
+    .filter((m) => m.source === "assistant")
+    .map((m) => {
+      let domains: string[] = [];
+      try {
+        domains = m.domains ? (JSON.parse(m.domains) as string[]) : [];
+      } catch {}
+      return { id: m.id, text: m.content, domains, startsAt: m.starts_at ?? null, until: m.expires_at ?? null, savedBy: m.approval === "auto_policy" ? "domain_policy" : m.approval === "user" ? "user_approved" : "before_policy" };
+    });
+}
+
 type BriefingData = Awaited<ReturnType<typeof briefing>>;
 async function briefing(ctx: ToolCtx, kind: "morning" | "evening" | "weekly") {
   const s = await ctx.snapshot();
@@ -568,6 +581,10 @@ async function briefing(ctx: ToolCtx, kind: "morning" | "evening" | "weekly") {
     // Learning coach: open recommendations (with the shared eventId) and what the coach learned about this user.
     recommendations: await openRecommendations(ctx.db, ctx.viewer.userId, s.today),
     learning: learningSummary(await learningState(ctx.db, ctx.viewer.userId, s.today), await patterns(ctx.db, s)),
+    // Personal context the coach is using right now (in effect today), with who let it in.
+    activeContexts: activeContextsBrief(s.memory),
+    // What happened to the coach's recent decisions: sent → read → answered → done (measured) — never "thanks".
+    recentOutcomes: (await decisionOutcomes(ctx.db, ctx.viewer.userId, sqlTime(new Date(ctx.now.getTime() - 7 * 86400_000)))).slice(0, 10),
     // Kept for assistants built against briefing v1 (same rules, older wording).
     guidance:
       "FitPilot's coach is the professional source of truth. While you are the user's active assistant, FitPilot does not send its own pushes: coordination.toDeliver lists the coach messages waiting for you — deliver each at most once, in your own words, outside the user's quiet hours, then call report_delivery with its topic. Do not repeat reminders listed in coordination (coachMessagesToday/pushSentToday). After you deliver one yourself, call report_delivery so the in-app coach skips it. Pass relevant constraints/events with propose_context (never chat transcripts). Facts come from FitPilot; label estimates as estimates. Weekly check-in: ask only for what checkin.needs lists; send weight/waist with propose_weight (kg and/or waistCm) for in-app approval, then report_delivery topic 'checkin' (or 'weigh_in' for opening measurements). If checkin.done or checkin.skipped, don't ask.",
@@ -587,7 +604,8 @@ const getBriefing: ReadTool = {
       todayText(d.today),
       `7 ימים: ${d.nutrition7d.loggedDays} ימים מתועדים, ממוצע ${fmt(d.nutrition7d.averages.calories)} קק"ל ו-${fmt(d.nutrition7d.averages.protein)} ג׳ חלבון, ${d.nutrition7d.offTargetDays} ימים מחוץ ליעד.`,
       d.anomalies.length ? `לתשומת לב: ${d.anomalies.join(", ")}` : "",
-      `תיאום: המאמן כבר הציג היום ${d.coordination.coachMessagesToday.length} הודעות ושלח ${d.coordination.pushSentToday.length} התראות${d.coordination.pushSentToday.length ? ` (${d.coordination.pushSentToday.map((n) => n.kind).join(", ")})` : ""}. אל תחזרי עליהן.${d.coordination.assistantDeliveredToday.length ? ` כבר מסרת היום: ${d.coordination.assistantDeliveredToday.join(", ")}.` : ""} הצעות ממתינות לאישור: ${d.coordination.proposals.pending}.${d.coordination.toDeliver?.length ? ` הודעות מאמן שממתינות שתמסרי: ${d.coordination.toDeliver.map((m: { title: string; topic: string }) => `${m.title} (${m.topic})`).join("; ")}.` : ""}`,
+      `תיאום: המאמן כבר הציג היום ${d.coordination.coachMessagesToday.length} הודעות ושלח ${d.coordination.pushSentToday.length} התראות${d.coordination.pushSentToday.length ? ` (${d.coordination.pushSentToday.map((n) => n.kind).join(", ")})` : ""}. אל תחזרי עליהן.${d.coordination.assistantDeliveredToday.length ? ` כבר מסרת היום: ${d.coordination.assistantDeliveredToday.join(", ")}.` : ""} הצעות ממתינות לאישור: ${d.coordination.proposals.pending}.${d.coordination.toDeliver?.length ? ` הודעות מאמן שממתינות שתמסרי: ${d.coordination.toDeliver.map((m: { title: string; topic: string; decision?: { verdict?: string; why?: string } | null }) => `${m.title} (${m.topic}${m.decision?.verdict ? `, ${m.decision.verdict}` : ""})${m.decision?.why ? ` — למה: ${m.decision.why}` : ""}`).join("; ")}.` : ""}`,
+      d.activeContexts.length ? `הקשרים פעילים: ${d.activeContexts.map((c) => `${c.text}${c.until ? ` (עד ${c.until.slice(0, 10)})` : ""}`).join("; ")}.` : "",
       d.checkin?.opening.active ? `מדידות פתיחה (48 השעות הראשונות): חסר ${d.checkin.opening.needs.map((n) => (n === "weight" ? "משקל" : "היקף מותניים")).join(" ו")}.` : "",
       d.checkin?.weekly.open
         ? `בדיקה שבועית פתוחה${d.checkin.weekly.followUpDay ? " (יום המשך)" : " היום"}${d.checkin.weekly.needs.length ? `, חסר: ${d.checkin.weekly.needs.map((n) => (n === "weight" ? "משקל" : "היקף מותניים")).join(" ו")}` : ""}.`
@@ -658,7 +676,7 @@ const getDeliveryPreferences: ReadTool = {
   text: ((d: { deliverNow: boolean; pending: Array<{ title: string; eventId: string }>; nextPull: { date: string; time: string }; pullTimes: string[]; timezone: string; quietNow: boolean }) =>
     [
       `מסירה בשעות: ${d.pullTimes.join(", ")} (${d.timezone}). ${d.quietNow ? "עכשיו שעות שקט — לא שולחים." : d.deliverNow ? `ממתינות ${d.pending.length} הודעות.` : "המסירה כבויה."}`,
-      ...d.pending.map((m) => `• ${m.title} [${m.eventId}]`),
+      ...d.pending.map((m) => `• ${m.title} [${m.eventId}]${(m as { decision?: { verdict?: string; why?: string } | null }).decision?.why ? ` — ${(m as { decision?: { verdict?: string; why?: string } }).decision!.verdict}: ${(m as { decision?: { why?: string } }).decision!.why}` : ""}`),
       `המשיכה הבאה: ${d.nextPull.date} ${d.nextPull.time}.`,
     ].join("\n")) as never,
 };

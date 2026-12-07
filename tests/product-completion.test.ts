@@ -108,9 +108,16 @@ async function meal(date: string, protein: number, kcal: number, id: string) {
 describe("learning coach on a real schema", () => {
   beforeAll(async () => {
     await db.prepare(`INSERT INTO nutrition_targets (id, user_id, calories_kcal, protein_g, carbs_g, fat_g, effective_from, source) VALUES ('nt1', ?, 2200, 160, 220, 70, '2026-11-01', 'USER')`).bind(U).run();
-    // Logged on 3 earlier days, so the coach treats the user as an active logger.
-    for (const d of ["2026-12-04", "2026-12-05", "2026-12-06"]) await meal(d, 150, 2000, `m${d}`);
-    await meal("2026-12-08", 30, 500, "m8");
+    // Logged on 3 earlier days (2 meals each), so the coach treats the user as an active logger.
+    // Protein was low (100 of 160 g) on those days: a TREND, so the decision layer speaks. A single low day
+    // after on-target days is now deliberately silent (hybrid-coach acceptance test 4).
+    for (const d of ["2026-12-04", "2026-12-05", "2026-12-06"]) {
+      await meal(d, 50, 1000, `m${d}`);
+      await meal(d, 50, 1000, `m${d}b`);
+    }
+    // Two meals today (a total the coach can rely on): 30 g protein, 500 kcal.
+    await meal("2026-12-08", 15, 250, "m8");
+    await meal("2026-12-08", 15, 250, "m8a");
   });
 
   it("an actionable coach message becomes a tracked recommendation with the shared event id", async () => {

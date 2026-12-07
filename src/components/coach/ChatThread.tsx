@@ -50,6 +50,14 @@ export function actionOf(m: CoachMessage): string | null {
   } catch { return null; }
 }
 
+/** The coach's own explanation of a decision ("why am I seeing this"), if the message came from one. */
+export function whyOf(m: CoachMessage): string | null {
+  try {
+    const w = (JSON.parse(m.data_json ?? "{}") as { decision?: { why?: unknown } }).decision?.why;
+    return typeof w === "string" && w.trim() ? w.trim().slice(0, 600) : null;
+  } catch { return null; }
+}
+
 const TOPIC_LABEL: Record<string, string> = { morning_brief: "תדריך בוקר", evening_summary: "סיכום ערב", protein: "תזכורת חלבון", water: "תזכורת מים", workout: "תזכורת אימון", weigh_in: "תזכורת שקילה", checkin: "צ'ק-אין", meal_log: "תזכורת רישום" };
 const toIso = (s: string) => (s.includes("T") ? s : s.replace(" ", "T") + "Z");
 
@@ -227,6 +235,15 @@ export default function ChatThread({ lang, initial, assistant = [] }: { lang: La
                   </div>
                 )}
                 <div className="whitespace-pre-line text-[15px] leading-relaxed">{m.body}</div>
+                {(() => {
+                  const why = whyOf(m);
+                  return why ? (
+                    <details className="mt-1.5 text-[13px] text-muted" data-testid="coach-why">
+                      <summary className="cursor-pointer select-none font-semibold text-sage">{L(lang, "למה קיבלתי את זה?", "Why am I seeing this?")}</summary>
+                      <p className="mt-1 leading-relaxed">{why}</p>
+                    </details>
+                  ) : null;
+                })()}
                 {m.rec_id && m.rec_status && <RecButtons id={m.rec_id} status={m.rec_status} lang={lang} />}
                 {action && (
                   <a href={action} className="mt-2 inline-flex h-9 items-center rounded-pill bg-sage-soft px-3 text-sm font-semibold text-sage" data-testid="coach-action">
