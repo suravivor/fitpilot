@@ -1,5 +1,14 @@
 /** @type {import('next').NextConfig} */
-const nextConfig = {};
+// FITPILOT_BUILD is stamped at build time and reported by /api/health, so a deploy can be told apart from the previous one.
+const BUILD = process.env.FITPILOT_BUILD ?? "dev";
+// Every response (pages, API, static files) says which build answered it, so the post-release check can tell
+// a new deployment from an edge still serving the previous one.
+const nextConfig = {
+  env: { FITPILOT_BUILD: BUILD },
+  async headers() {
+    return [{ source: "/:path*", headers: [{ key: "x-fitpilot-build", value: BUILD }] }];
+  },
+};
 
 export default nextConfig;
 

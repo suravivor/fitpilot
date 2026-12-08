@@ -4,7 +4,7 @@
 // ignored and recomputed from the reference row — so a tampered or stale
 // client can't write wrong values, and every entry method agrees.
 import { z } from "zod";
-import { macrosFor } from "./calc";
+import { macrosFor, alcoholFor } from "./calc";
 import { getFoodsByIds } from "../repo/foods";
 import type { FoodSource, NewItem } from "../repo/meals";
 
@@ -13,6 +13,9 @@ export const logItemSchema = z.object({
   name: z.string().trim().min(1).max(120),
   grams: z.number().positive().max(5000),
   unit: z.enum(["g", "ml"]).optional().default("g"),
+  // Household unit the user chose (e.g. 2 × "פרוסה"); grams above still drive the numbers.
+  unitLabel: z.string().trim().min(1).max(24).nullable().optional(),
+  unitCount: z.number().positive().max(100).nullable().optional(),
   preparation: z.enum(["raw", "cooked"]).nullable().optional(),
   // Only used when there is no foodId (user typed their own numbers).
   manual: z
@@ -21,6 +24,8 @@ export const logItemSchema = z.object({
       protein: z.number().min(0).max(500),
       carbs: z.number().min(0).max(1000),
       fat: z.number().min(0).max(500),
+      // Grams of alcohol (7 kcal/g). Never folded into carbs.
+      alcohol: z.number().min(0).max(300).optional(),
     })
     .nullable()
     .optional(),
@@ -47,12 +52,15 @@ export async function resolveItems(db: D1Database, userId: string, items: LogIte
     if (it.foodId && !food) throw new UnresolvedItemError(it.name);
     if (food) {
       const m = macrosFor(food, it.grams);
-      const source: FoodSource = food.user_id ? "USER_FOOD" : food.source === "OFF" ? "OFF" : "DB";
+      const source: FoodSource = food.source === "OFF" ? "OFF" : food.user_id ? "USER_FOOD" : "DB";
       return {
         food_item_id: food.id,
         food_name: it.name || food.name,
         quantity: it.grams,
         unit: it.unit,
+        unit_label: it.unitLabel ?? null,
+        unit_count: it.unitLabel ? (it.unitCount ?? null) : null,
+        alcohol_g: alcoholFor(food, it.grams),
         calories_kcal: m.calories,
         protein_g: m.protein,
         carbs_g: m.carbs,
@@ -74,11 +82,15 @@ export async function resolveItems(db: D1Database, userId: string, items: LogIte
       food_name: it.name,
       quantity: it.grams,
       unit: it.unit,
+      unit_label: it.unitLabel ?? null,
+      unit_count: it.unitLabel ? (it.unitCount ?? null) : null,
+      alcohol_g: it.manual.alcohol ?? null,
       calories_kcal: it.manual.calories,
       protein_g: it.manual.protein,
       carbs_g: it.manual.carbs,
       fat_g: it.manual.fat,
-      is_estimated: true,
+      // Typed-in numbers: estimates unless the caller says they come from a label/known values.
+      is_estimated: it.estimated ?? true,
       confidence: "MEDIUM",
       preparation: it.preparation ?? null,
       food_source: "MANUAL",

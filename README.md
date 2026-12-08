@@ -23,6 +23,8 @@ Personal AI fitness & nutrition coach. Hebrew-first, RTL, mobile-first PWA on Cl
 npm test             # unit tests (vitest) — engines, matching, push crypto, timezone
 npm run typecheck
 npm run pages:build  # Cloudflare build
-npm run db:migrate:local / db:migrate:remote
+npm run db:migrate:local         # local D1 only
+npm run db:migrate:prod:check    # PRODUCTION (fitpilot_db_preview = prod): read-only check
+npm run db:migrate:prod          # PRODUCTION: full backup, then apply
 node scripts/generate-vapid-keys.mjs
 ```

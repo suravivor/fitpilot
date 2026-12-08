@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Clock, Loader2, Plus, Search } from "lucide-react";
 import { L, type Lang } from "@/lib/i18n-inline";
 import type { FoodLite } from "./types";
+import { RELIABILITY_LABEL, reliabilityOf } from "@/lib/food/match";
 
 interface Recent {
   food_name: string;
@@ -109,6 +110,7 @@ export default function FoodSearch({
           </div>
         ) : null
       ) : (
+        <>
         <ul className="mt-2">
           {results.map((f) => (
             <li key={f.id}>
@@ -117,6 +119,7 @@ export default function FoodSearch({
                   <span className="block truncate font-medium">{f.name}</span>
                   <span className="text-xs text-muted">
                     <span className="ltr">{Math.round(f.calories_per_100)} kcal · {f.protein_per_100}g</span> {L(lang, "חלבון ל-100 גרם", "protein / 100 g")}
+                    <span className="ms-1" data-testid="food-reliability">· {RELIABILITY_LABEL[reliabilityOf(f)][lang === "he" ? "he" : "en"]}</span>
                   </span>
                 </span>
                 <Plus size={18} className="shrink-0 text-coral-strong" />
@@ -135,6 +138,13 @@ export default function FoodSearch({
             </li>
           )}
         </ul>
+        {results.some((f) => f.source === "MOH" || f.source === "USDA") && (
+          <p className="mt-2 text-[11px] leading-snug text-muted" data-testid="food-attribution">
+            {results.some((f) => f.source === "MOH") && L(lang, "מקור: משרד הבריאות, מאגר המזון הלאומי (צמרת), data.gov.il. ", "Source: Israeli Ministry of Health, national nutrient database (Tzameret), data.gov.il. ")}
+            {results.some((f) => f.source === "USDA") && L(lang, "מקור: USDA FoodData Central (SR Legacy).", "Source: USDA FoodData Central (SR Legacy).")}
+          </p>
+        )}
+        </>
       )}
     </div>
   );

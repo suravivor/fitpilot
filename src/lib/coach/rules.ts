@@ -10,7 +10,10 @@
 // blaming, no shame around food/weight, explain the "why". Hebrew phrasing
 // avoids gendered verbs where possible ("כדאי", "אפשר", "נשאר לך").
 import type { Snapshot } from "./snapshot";
+import { activeInterventions, missedWorkout } from "./active";
+import { waterReminder } from "../hydration";
 import type { Suggestion } from "./suggest";
+import type { LifeCoachState } from "./lifecoach";
 import { addDays, hebrewDayPart, hmToMinutes, weekStart } from "../time";
 
 export interface Task {
@@ -28,12 +31,54 @@ export interface Focus {
   body: string;
   cta: { label: string; href: string } | null;
   suggestions?: Suggestion[];
+  /** Says explicitly that the suggestions are for the next meal only, with today's remaining totals. */
+  suggestionNote?: string;
 }
 
 export interface Extras {
   suggestions: Suggestion[];
+  suggestionContext: { mealCalories: number; remainingCalories: number; remainingProtein: number } | null;
   pendingApproval: boolean;
   checkinDoneThisWeek: boolean;
+  /** Opening measurements + weekly event (null when unavailable: the coach carries on without it). */
+  lifeCoach?: LifeCoachState | null;
+}
+
+/** While the opening sequence runs or the weekly event is open/near, the generic weigh-in reminder waits. */
+function measurementCovered(x: Extras): boolean {
+  const lc = x.lifeCoach;
+  return !!lc && (lc.baseline.active || lc.weekly.near);
+}
+
+function measureText(s: Snapshot, needWeight: boolean, needWaist: boolean) {
+  if (needWeight && needWaist) return L(s, "משקל והיקף מותניים", "weight and waist");
+  if (needWeight) return L(s, "משקל", "weight");
+  if (needWaist) return L(s, "היקף מותניים", "waist");
+  return null;
+}
+
+/** Home card for the opening measurements / weekly event. Generic wording: no personal numbers. */
+export function lifeCoachFocus(s: Snapshot, x: Extras): Focus | null {
+  const p = x.lifeCoach?.prompt;
+  if (!p) return null;
+  const what = measureText(s, p.needWeight, p.needWaist);
+  if (p.mode === "baseline") {
+    if (!what) return null;
+    return {
+      kind: "checkin",
+      title: L(s, "נקודת ההתחלה שלך", "Your starting point"),
+      body: L(s, `${what}, דקה אחת. מזה נמדוד את ההתקדמות לאורך הדרך. אפשר גם אחר כך.`, `${what}, one minute. It's what we'll measure progress against. Later is fine too.`),
+      cta: { label: L(s, "להזנה מהירה", "Quick entry"), href: "/coach/checkin" },
+    };
+  }
+  return {
+    kind: "checkin",
+    title: L(s, "הבדיקה השבועית", "Weekly check-in"),
+    body: what
+      ? L(s, `${what} וכמה שאלות קצרות. שתי דקות, ואני מכין את סיכום השבוע.`, `${what} and a few quick questions. Two minutes, then I prepare your weekly summary.`)
+      : L(s, "כמה שאלות קצרות על השבוע. שתי דקות, ואני מכין את הסיכום.", "A few quick questions about the week. Two minutes, then I prepare the summary."),
+    cta: { label: L(s, "לבדיקה השבועית", "Open check-in"), href: "/coach/checkin" },
+  };
 }
 
 const L = (s: Snapshot, he: string, en: string) => (s.locale === "he" ? he : en);
@@ -99,7 +144,7 @@ export function dailyPlan(s: Snapshot, x: Extras): { greeting: string; tasks: Ta
     });
   }
 
-  const weighDue = s.trend.daysSinceWeighIn == null || s.trend.daysSinceWeighIn >= 6;
+  const weighDue = (s.trend.daysSinceWeighIn == null || s.trend.daysSinceWeighIn >= 6) && !measurementCovered(x);
   if (weighDue || s.trend.daysSinceWeighIn === 0) {
     tasks.push({
       kind: "weigh",
@@ -136,6 +181,8 @@ function pickFocus(s: Snapshot, x: Extras): Focus {
       cta: { label: L(s, "לצפייה בהצעה", "Review"), href: "/coach/checkin" },
     };
   }
+  const lc = lifeCoachFocus(s, x);
+  if (lc) return lc;
   if (s.consecutiveTrainingDays >= 4) {
     return {
       kind: "recovery",
@@ -164,6 +211,13 @@ function pickFocus(s: Snapshot, x: Extras): Focus {
         ),
         cta: { label: L(s, "צלם ארוחה", "Snap a meal"), href: "/log/photo" },
         suggestions: x.suggestions,
+        suggestionNote: x.suggestionContext
+          ? L(
+              s,
+              `הצעה לארוחה הבאה בלבד (כ-${x.suggestionContext.mealCalories} קלוריות), לא תפריט ליום. נותרו היום ${x.suggestionContext.remainingCalories} קלוריות ו-${x.suggestionContext.remainingProtein} גרם חלבון.`,
+              `An idea for your next meal only (about ${x.suggestionContext.mealCalories} kcal), not a full-day menu. Left today: ${x.suggestionContext.remainingCalories} kcal and ${x.suggestionContext.remainingProtein} g protein.`
+            )
+          : undefined,
       };
     }
     if (calLeft < -150) {
@@ -189,20 +243,12 @@ function pickFocus(s: Snapshot, x: Extras): Focus {
       cta: { label: L(s, "להתחיל אימון", "Start workout"), href: s.nextDay ? `/workout/session?day=${s.nextDay.id}` : "/workout/plans" },
     };
   }
-  if (s.trend.daysSinceWeighIn == null || s.trend.daysSinceWeighIn >= 7) {
+  if ((s.trend.daysSinceWeighIn == null || s.trend.daysSinceWeighIn >= 7) && !measurementCovered(x)) {
     return {
       kind: "weigh",
       title: L(s, "זמן לשקילה", "Time to weigh in"),
       body: L(s, "שקילה אחת בשבוע לפחות (עדיף בבוקר, לפני אוכל) מאפשרת לי לחשב מגמה אמינה.", "At least one weigh-in a week (mornings, before eating) lets me compute a reliable trend."),
       cta: { label: L(s, "רישום משקל", "Log weight"), href: "/progress?log=weight" },
-    };
-  }
-  if ((s.weekday === 5 || s.weekday === 6) && !x.checkinDoneThisWeek) {
-    return {
-      kind: "checkin",
-      title: L(s, "הבדיקה השבועית מחכה", "Weekly check-in is ready"),
-      body: L(s, "שתי דקות: נראה יחד מה עבד השבוע, ואם כדאי לשנות משהו.", "Two minutes: what worked this week, and whether anything should change."),
-      cta: { label: L(s, "לבדיקה השבועית", "Open check-in"), href: "/coach/checkin" },
     };
   }
   if (t && s.todayTotals.protein >= t.protein_g * 0.95) {
@@ -233,7 +279,7 @@ function pickFocus(s: Snapshot, x: Extras): Focus {
 
 export interface CoachEvent {
   kind: "morning" | "evening" | "nudge" | "weekly" | "accountability";
-  category: "general" | "nutrition" | "workout" | "checkin";
+  category: "general" | "nutrition" | "workout" | "checkin" | "water" | "weigh";
   priority: number; // higher wins when the daily cap is reached
   dedupeKey: string;
   title: string;
@@ -244,6 +290,12 @@ export interface CoachEvent {
 
 function within(s: Snapshot, startMin: number, lengthMin: number) {
   return s.minutes >= startMin && s.minutes < startMin + lengthMin;
+}
+
+/** When the weekly check-in opens: the user's chosen time, or one hour after the morning time. */
+export function checkinMinutes(s: Pick<Snapshot, "settings">, morning: number): number {
+  const chosen = (s.settings as { checkin_time?: string | null }).checkin_time;
+  return chosen ? hmToMinutes(chosen, morning + 60) : morning + 60;
 }
 
 export function evaluateNudges(s: Snapshot, x: Extras): CoachEvent[] {
@@ -325,11 +377,33 @@ export function evaluateNudges(s: Snapshot, x: Extras): CoachEvent[] {
     });
   }
 
-  // Weigh-in reminder (mornings, at most weekly).
-  if ((s.trend.daysSinceWeighIn == null || s.trend.daysSinceWeighIn >= 7) && within(s, morning, 150)) {
+  // Water: pace-based, at most two a day, quiet once the goal is reached or right after a drink.
+  const waterNow = s.habitsToday?.water_ml ?? 0;
+  const lastDrink = s.habitsToday?.water_ml ? (s.habitsToday as { updated_at?: string }).updated_at ?? null : null;
+  const sinceDrink = lastDrink ? Math.round((s.now.getTime() - Date.parse(lastDrink.replace(" ", "T") + (lastDrink.includes("Z") ? "" : "Z"))) / 60000) : null;
+  const wr = waterReminder({ goal: s.waterGoalMl, drankMl: waterNow, nowMin: s.minutes, minutesSinceLastDrink: sinceDrink, trainedToday: s.workoutToday });
+  if (wr) {
     out.push({
       kind: "nudge",
-      category: "checkin",
+      category: "water",
+      priority: 1,
+      dedupeKey: `water:${s.today}:${wr.slot}`,
+      title: L(s, "כוס מים?", "Glass of water?"),
+      body: L(
+        s,
+        `עד עכשיו ${waterNow} מ"ל מתוך ${s.waterGoalMl}${s.workoutToday ? " (כולל תוספת ליום אימון)" : ""}. כוס עכשיו ועוד אחת עם הארוחה הבאה יחזירו אותך לקצב.`,
+        `${waterNow} of ${s.waterGoalMl} ml so far${s.workoutToday ? " (incl. extra for a workout day)" : ""}. A glass now and one with your next meal gets you back on pace.`
+      ),
+      url: "/#water",
+      data: { waterMl: waterNow, behindMl: wr.behindMl },
+    });
+  }
+
+  // Weigh-in reminder (mornings, at most weekly).
+  if ((s.trend.daysSinceWeighIn == null || s.trend.daysSinceWeighIn >= 7) && within(s, morning, 150) && !measurementCovered(x)) {
+    out.push({
+      kind: "nudge",
+      category: "weigh",
       priority: 1,
       dedupeKey: `weigh:${wk}`,
       title: L(s, "שקילת בוקר?", "Morning weigh-in?"),
@@ -361,17 +435,36 @@ export function evaluateNudges(s: Snapshot, x: Extras): CoachEvent[] {
     }
   }
 
-  // Weekly check-in invitation (Friday mornings).
-  if (s.weekday === 5 && !x.checkinDoneThisWeek && within(s, morning + 60, 240)) {
+  // Life Coach: opening measurements (first 48h) and the weekly event on the user's day.
+  // One event per moment, generic wording (nothing personal on the lock screen).
+  const lc = x.lifeCoach;
+  if (lc && !lc.snoozed && lc.baseline.active && lc.baseline.slot != null && s.minutes >= morning && s.minutes < evening) {
+    const what = measureText(s, lc.baseline.needWeight, lc.baseline.needWaist)!;
+    const last = lc.baseline.slot === 3;
+    out.push({
+      kind: "nudge",
+      category: "weigh",
+      priority: 2,
+      dedupeKey: `weigh:opening-${lc.baseline.slot}`,
+      title: last ? L(s, "תזכורת אחרונה: נקודת ההתחלה", "Last reminder: your starting point") : L(s, "נקודת ההתחלה שלך", "Your starting point"),
+      body: L(s, `${what}, דקה אחת. מזה נמדוד את ההתקדמות. אם לא מתאים עכשיו, אפשר לדלג.`, `${what}, one minute. It's what we'll measure progress against. Skipping is fine.`),
+      url: "/coach/checkin",
+      data: { slot: lc.baseline.slot },
+    });
+  } else if (lc && !lc.snoozed && lc.weekly.open && within(s, checkinMinutes(s, morning), 240)) {
+    const what = measureText(s, lc.weekly.needWeight, lc.weekly.needWaist);
+    const follow = lc.weekly.isFollowUpDay;
     out.push({
       kind: "weekly",
       category: "checkin",
       priority: 3,
-      dedupeKey: `checkin:${wk}`,
-      title: L(s, "הבדיקה השבועית", "Weekly check-in"),
-      body: L(s, "שתי דקות: מה קרה השבוע, האם הקצב מתאים, והאם כדאי לשנות משהו.", "Two minutes: what happened this week, whether the pace fits, and if anything should change."),
+      dedupeKey: `checkin:${lc.weekly.eventDate}${follow ? ":followup" : ""}`,
+      title: follow ? L(s, "הבדיקה השבועית עדיין פתוחה", "Your weekly check-in is still open") : L(s, "הבדיקה השבועית", "Weekly check-in"),
+      body: what
+        ? L(s, `${what} וכמה שאלות קצרות. שתי דקות, ואני מכין את סיכום השבוע.`, `${what} and a few quick questions. Two minutes, then I prepare your weekly summary.`)
+        : L(s, "כמה שאלות קצרות על השבוע. שתי דקות, ואני מכין את הסיכום.", "A few quick questions about the week. Two minutes, then I prepare the summary."),
       url: "/coach/checkin",
-      data: {},
+      data: { eventDate: lc.weekly.eventDate, followUp: follow },
     });
   }
 
@@ -398,5 +491,9 @@ export function evaluateNudges(s: Snapshot, x: Extras): CoachEvent[] {
     });
   }
 
-  return out.sort((a, b) => b.priority - a.priority);
+  // Active Coach interventions (active.ts). One message per purpose: a missed-workout check replaces
+  // today's plain workout reminder, and the "gone quiet" check never doubles today's no-log nudge.
+  const active = activeInterventions(s).filter((e) => !(e.dedupeKey.startsWith("quiet:") && out.some((o) => o.dedupeKey.startsWith("nolog:"))));
+  const final = missedWorkout(s) ? out.filter((o) => !o.dedupeKey.startsWith("workout:")) : out;
+  return [...final, ...active].sort((a, b) => b.priority - a.priority);
 }

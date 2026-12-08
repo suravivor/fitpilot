@@ -19,7 +19,7 @@ export const POST = withViewer(async ({ viewer }) => {
   let sent = 0;
   const errors: string[] = [];
   for (const s of subs) {
-    const r = await sendPush(s, msg, keys);
+    const r = await sendPush(s, { ...msg, nid: id ?? undefined }, keys); // a tap on the test is recorded as "opened"
     await markPushResult(db, s.id, r.ok, r.gone);
     if (r.ok) sent++;
     else errors.push(r.error ?? `HTTP ${r.status}`);

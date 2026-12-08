@@ -1,6 +1,8 @@
 // The coach's view of one person, built only from stored data.
 // Every number the coach (or the language model) ever mentions comes from
 // here — nothing is estimated by the model.
+import { suggestWaterGoal, waterGoalToday } from "../hydration";
+import { applyDayOverride, getDayOverride } from "@/lib/repo/day-target";
 import { getActiveGoal, getActiveNutritionTarget, getOrCreateSettings, listWeightEntries, type Goal, type NutritionTarget } from "../db";
 import { getDailyTotals, getDiary, totalsOf, type DayTotals, type Totals } from "../repo/meals";
 import { getActivePlan, nextPlanDay, workoutDates, type Plan, type PlanDay } from "../repo/workouts";
@@ -66,9 +68,10 @@ export async function buildSnapshot(
   const from14 = addDays(today, -13);
   const wkStart = weekStart(today);
 
-  const [goal, target, weightRows, todayMeals, days14, plan, wDates, habits, settings, commitments, memory] = await Promise.all([
+  const [goal, baseTarget, dayOverride, weightRows, todayMeals, days14, plan, wDates, habits, settings, commitments, memory] = await Promise.all([
     getActiveGoal(db, u.userId),
     getActiveNutritionTarget(db, u.userId),
+    getDayOverride(db, u.userId, today),
     listWeightEntries(db, u.userId, 90),
     getDiary(db, u.userId, today),
     getDailyTotals(db, u.userId, from14, today),
@@ -77,7 +80,8 @@ export async function buildSnapshot(
     getHabits(db, u.userId, today, today),
     getOrCreateSettings(db, u.userId),
     listCommitments(db, u.userId),
-    listMemory(db, u.userId),
+    // Only context in effect right now (0015): not before its start, not after its expiry.
+    listMemory(db, u.userId, { now, effective: true }),
   ]);
 
   const nextDay = await nextPlanDay(db, u.userId, plan);
@@ -102,6 +106,8 @@ export async function buildSnapshot(
     else if (i > 0) break;
   }
 
+  // A "today only" calorie target (if the user set one) applies to today's plan; the global target is unchanged.
+  const target = applyDayOverride(baseTarget, dayOverride);
   const workoutCommit = commitments.find((c) => c.kind === "workouts_per_week")?.target_value ?? null;
 
   return {
@@ -139,7 +145,14 @@ export async function buildSnapshot(
     workoutDates: wDates,
     consecutiveTrainingDays: streak,
     habitsToday: habits[0] ?? null,
-    waterGoalMl: (settings as Snapshot["settings"]).water_goal_ml ?? 2500,
+    // Personal, careful hydration goal (lib/hydration.ts): the user's own goal wins; otherwise a weight/activity
+    // suggestion, none at all under a reported medical limit; +500 ml on a workout day.
+    waterGoalMl: waterGoalToday(
+      (settings as Snapshot["settings"]).water_goal_ml ?? 2500,
+      (settings as { water_goal_custom?: number }).water_goal_custom === 1,
+      suggestWaterGoal({ weightKg: lastW?.kg ?? null, activityLevel: u.profile.activity_level, healthNotes: [u.profile.allergies, u.profile.dietary_prefs].filter(Boolean).join(" ") || null }),
+      wDates.includes(today)
+    ),
     settings: settings as Snapshot["settings"],
     commitments,
     memory,
@@ -166,7 +179,32 @@ export function factSheet(s: Snapshot): string {
     s.habitsToday?.sleep_hours != null ? `Sleep last night: ${s.habitsToday.sleep_hours} h` : "",
     s.profile.dietary_prefs ? `Dietary preferences: ${s.profile.dietary_prefs}` : "",
     s.profile.allergies ? `Allergies / avoid: ${s.profile.allergies}` : "",
-    s.memory.length ? `Things the user asked me to remember:\n${s.memory.slice(0, 12).map((m) => `  • ${m.content}`).join("\n")}` : "",
+    ...memoryLines(s.memory),
   ];
   return lines.filter(Boolean).join("\n");
+}
+
+/**
+ * Memory for the fact sheet. Context the assistant saved under the domain policy is
+ * listed apart and labelled: it came from the assistant, the user did not confirm it,
+ * and it is not a measurement.
+ */
+function memoryLines(memory: MemoryItem[]): string[] {
+  const own = memory.filter((m) => m.approval !== "auto_policy").slice(0, 12);
+  const auto = memory.filter((m) => m.approval === "auto_policy").slice(0, 8);
+  const until = (m: MemoryItem) => (m.expires_at ? `, until ${m.expires_at.slice(0, 10)}` : "");
+  const doms = (m: MemoryItem) => {
+    try {
+      const d = m.domains ? (JSON.parse(m.domains) as string[]) : [];
+      return d.length ? ` [${d.join(", ")}]` : "";
+    } catch {
+      return "";
+    }
+  };
+  return [
+    own.length ? `Things the user asked me to remember:\n${own.map((m) => `  • ${m.content}`).join("\n")}` : "",
+    auto.length
+      ? `Context reported by the user's assistant (not confirmed by the user, not a measurement):\n${auto.map((m) => `  • ${m.content}${doms(m)}${until(m)}`).join("\n")}`
+      : "",
+  ];
 }
