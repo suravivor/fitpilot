@@ -199,7 +199,7 @@ describe("D1: channel, engagement, assistant hand-off, drinks, USDA import", () 
       ('a4','c2','coach','chat','שיחה','{}',NULL,NULL)`).run();
     await db.prepare(`INSERT INTO assistant_actions (id, user_id, token_id, tool, kind, status, detail) VALUES ('d1','c2','t9','report_delivery','delivery','ok','calories via whatsapp')`).run();
     const c = await coordinationState(db, "c2", dayStart);
-    expect(c.toDeliver).toEqual([{ eventId: "protein:2026-12-07", topic: "protein", title: "נשארו 40 גרם חלבון", body: "יש לך כ-500 קלוריות", url: "/nutrition", createdAt: expect.any(String) }]);
+    expect(c.toDeliver).toEqual([{ eventId: "protein:2026-12-07", topic: "protein", title: "נשארו 40 גרם חלבון", body: "יש לך כ-500 קלוריות", url: "/nutrition", createdAt: expect.any(String), origin: "rules" }]); // origin: additive since 2026-12-19
   });
 });
 

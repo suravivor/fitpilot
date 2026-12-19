@@ -106,15 +106,17 @@ export async function coordinationState(db: D1Database, userId: string, dayStart
       const [title, ...rest] = m.body.split("\n");
       let url: string | null = null;
       let decision: unknown = null;
+      let origin: "decision_engine" | "rules" = "rules";
       try {
-        const data = JSON.parse(m.data_json ?? "{}") as { url?: string; decision?: unknown };
+        const data = JSON.parse(m.data_json ?? "{}") as { url?: string; decision?: unknown; origin?: string };
         url = data.url ?? null;
+        origin = data.decision || data.origin === "decision_engine" ? "decision_engine" : "rules";
         // The decision package (verdict, reason, facts with source+date, contexts, action, question…) so the
         // assistant phrases the coach's decision — never a bare sentence it has to guess the reason for.
         decision = data.decision ?? null;
       } catch {}
       // Only messages that came from the decision layer carry `decision` (older items keep their exact shape).
-      return { eventId: m.dedupe_key!, topic: topicOf(m.dedupe_key!)!, title, body: rest.join("\n"), url, createdAt: m.created_at, ...(decision ? { decision } : {}) };
+      return { eventId: m.dedupe_key!, topic: topicOf(m.dedupe_key!)!, title, body: rest.join("\n"), url, createdAt: m.created_at, origin, ...(decision ? { decision } : {}) };
     });
   // Delivery claims (0016): an event already delivered by any channel, or held by push right now, is never offered.
   const claims = await claimStates(db, userId, toDeliverAll.map((m) => m.eventId), new Date());

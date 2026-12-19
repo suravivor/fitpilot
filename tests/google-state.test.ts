@@ -37,7 +37,7 @@ afterAll(async () => {
 
 async function ids() {
   const r = await identities.GET();
-  return (await r.json()) as { configured: Record<"google" | "apple", boolean>; identities: Array<{ provider: "google" | "apple" }>; hasPassword: boolean };
+  return (await r.json()) as import("@/components/settings/SignInMethods").SignInData & { hasPassword: boolean };
 }
 
 describe("an email/password-only account never shows Google as connected", () => {

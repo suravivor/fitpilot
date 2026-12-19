@@ -294,7 +294,9 @@ export async function deliverDue(db: D1Database, s: Snapshot, x: Extras, opts: {
       report.skipped.push({ key: e.dedupeKey, reason: "learned_paused" });
       continue;
     }
-    const msg = await addMessage(db, s.userId, { role: "coach", kind: e.kind, body: `${e.title}\n${e.body}`, data: { ...e.data, url: e.url, eventId: e.dedupeKey }, dedupeKey: e.dedupeKey });
+    // origin: which mechanism produced it — the decision layer (nutrition + workouts) or the earlier rules.
+    const origin = (e.data as { decision?: unknown }).decision ? "decision_engine" : "rules";
+    const msg = await addMessage(db, s.userId, { role: "coach", kind: e.kind, body: `${e.title}\n${e.body}`, data: { ...e.data, url: e.url, eventId: e.dedupeKey, origin }, dedupeKey: e.dedupeKey });
     if (!msg) {
       report.skipped.push({ key: e.dedupeKey, reason: "already_delivered" });
       continue;
