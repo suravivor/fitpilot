@@ -1180,7 +1180,9 @@ export async function getOrCreateSettings(db: D1Database, userId: string): Promi
     .bind(userId)
     .first<UserSettings>();
   if (!row) {
-    await db.prepare(`INSERT INTO user_settings (user_id) VALUES (?)`).bind(userId).run();
+    // OR IGNORE: two requests creating the settings at the same moment (first visit: home page + /today + cron)
+    // used to crash one of them with a UNIQUE error; now the loser simply reads the winner's row.
+    await db.prepare(`INSERT OR IGNORE INTO user_settings (user_id) VALUES (?)`).bind(userId).run();
     row = await db
       .prepare(`SELECT * FROM user_settings WHERE user_id = ?`)
       .bind(userId)

@@ -129,6 +129,9 @@ export default function ChatThread({ lang, initial, assistant = [] }: { lang: La
   const [messages, setMessages] = useState(initial);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
+  // Synchronous guard: React state updates are not immediate, so a fast double tap / Enter+click
+  // could start two sends before `sending` re-renders. The ref closes that window.
+  const inFlight = useRef(false);
   const endRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const [atBottom, setAtBottom] = useState(true);
@@ -163,22 +166,30 @@ export default function ChatThread({ lang, initial, assistant = [] }: { lang: La
 
   async function send(msg: string) {
     const m = msg.trim();
-    if (!m || sending) return;
+    if (!m || sending || inFlight.current) return;
+    inFlight.current = true;
     setSending(true);
+    // One id per logical message: if the same request reaches the server twice (retry, replay), it is stored once.
+    const clientRequestId = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `c${Date.now()}${Math.random().toString(36).slice(2)}`;
     setText("");
     const optimistic: CoachMessage = { id: `tmp${Date.now()}`, role: "user", kind: "chat", body: m, data_json: null, read_at: null, created_at: new Date().toISOString() };
     setMessages((s) => [...s, optimistic]);
     try {
-      const res = await fetch("/api/coach/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: m }) });
+      const res = await fetch("/api/coach/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: m, clientRequestId }) });
       if (!res.ok) throw new Error();
       const data = (await res.json()) as { messages: CoachMessage[] };
-      setMessages((s) => [...s.filter((x) => x.id !== optimistic.id), ...data.messages]);
+      // Never show the same message twice, even if the server answers a repeated request.
+      setMessages((s) => {
+        const rest = s.filter((x) => x.id !== optimistic.id);
+        return [...rest, ...data.messages.filter((n) => !rest.some((x) => x.id === n.id))];
+      });
       router.refresh();
     } catch {
       setMessages((s) => s.filter((x) => x.id !== optimistic.id));
       setText(m);
       toast(L(lang, "ההודעה לא נשלחה. נסה שוב.", "Message not sent. Try again."), "error");
     } finally {
+      inFlight.current = false;
       setSending(false);
     }
   }

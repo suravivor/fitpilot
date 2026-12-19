@@ -1,5 +1,6 @@
 // One entry point for every assistant tool: enabled? → key → rate limit →
 // scope → validation → tool → audit. Users are identified ONLY by the key.
+import { markDelivered } from "@/lib/coach/claims";
 import { getDb, getVar, runInBackground } from "@/lib/cf";
 import { viewerFromUserId } from "@/lib/viewer";
 import { countQueries } from "@/lib/d1-count";
@@ -81,6 +82,7 @@ export async function handleTool(req: Request, name: string): Promise<Response> 
       await db.batch([auditStatement(db, { ...base, kind: "delivery", status: "ok", detail: `${topic} via ${d.channel}${d.eventId ? ` eid=${d.eventId}` : ""}` }), markUsedStatement(db, token.id)]);
       let recommendation: string | null = null;
       if (d.eventId) {
+        await markDelivered(db, viewer.userId, d.eventId, "assistant", new Date());
         await markChannel(db, viewer.userId, d.eventId, "assistant");
         if (d.outcome) recommendation = await respond(db, viewer.userId, { eventId: d.eventId }, d.outcome === "accepted" ? "accept" : "reject");
       }

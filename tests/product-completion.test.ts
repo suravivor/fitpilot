@@ -324,7 +324,11 @@ describe("scheduled PULL delivery (FitPilot is the source of truth)", () => {
   const P = "usr_pull";
   const hmShift = (min: number) => { const m = (T.localMinutes(new Date(), "Asia/Jerusalem") + min + 1440) % 1440; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
   let key = "";
+  // Each call here stands for a SEPARATE scheduled run (hours apart in reality). Since 0016 every pending item is
+  // claimed for 15 minutes by the run that received it, so we let earlier, unreported claims expire first —
+  // exactly what happens between two real pull times. (Overlapping runs are covered in dedupe-concurrency.test.ts.)
   const pull = async () => {
+    await db.prepare(`UPDATE delivery_claims SET lease_until = '2000-01-01T00:00:00.000Z' WHERE status = 'claimed' AND channel = 'assistant'`).run();
     const r = await call("get_delivery_preferences", key);
     if (r.status !== 200) console.log("DEBUG", r.status, await r.clone().text());
     expect(r.status).toBe(200);

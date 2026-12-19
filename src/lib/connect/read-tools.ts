@@ -1,5 +1,6 @@
 // Read tools for assistants. Every tool reuses FitPilot's existing functions
 // (snapshot, plan, analysis, repos) — no parallel calculation logic.
+import { claimEvent, ASSISTANT_LEASE_MIN } from "@/lib/coach/claims";
 import { assistantGuidance, BRIEFING_VERSION } from "./guidance";
 import { learningState, learningSummary, openRecommendations, patterns } from "@/lib/coach/learning";
 import { isQuietAt, nextPull, quietFor, readDeliveryPrefs } from "@/lib/coach/delivery-prefs";
@@ -587,7 +588,7 @@ async function briefing(ctx: ToolCtx, kind: "morning" | "evening" | "weekly") {
     recentOutcomes: (await decisionOutcomes(ctx.db, ctx.viewer.userId, sqlTime(new Date(ctx.now.getTime() - 7 * 86400_000)))).slice(0, 10),
     // Kept for assistants built against briefing v1 (same rules, older wording).
     guidance:
-      "FitPilot's coach is the professional source of truth. While you are the user's active assistant, FitPilot does not send its own pushes: coordination.toDeliver lists the coach messages waiting for you — deliver each at most once, in your own words, outside the user's quiet hours, then call report_delivery with its topic. Do not repeat reminders listed in coordination (coachMessagesToday/pushSentToday). After you deliver one yourself, call report_delivery so the in-app coach skips it. Pass relevant constraints/events with propose_context (never chat transcripts). Facts come from FitPilot; label estimates as estimates. Weekly check-in: ask only for what checkin.needs lists; send weight/waist with propose_weight (kg and/or waistCm) for in-app approval, then report_delivery topic 'checkin' (or 'weigh_in' for opening measurements). If checkin.done or checkin.skipped, don't ask.",
+      "FitPilot's coach is the professional source of truth. While you are the user's active assistant, FitPilot does not send its own pushes: coordination.toDeliver shows the coach messages waiting (context only): deliver coach messages ONLY from get_delivery_preferences.pending, where each item is claimed for you, then call report_delivery with its topic and eventId. Do not repeat reminders listed in coordination (coachMessagesToday/pushSentToday). After you deliver one yourself, call report_delivery so the in-app coach skips it. Pass relevant constraints/events with propose_context (never chat transcripts). Facts come from FitPilot; label estimates as estimates. Weekly check-in: ask only for what checkin.needs lists; send weight/waist with propose_weight (kg and/or waistCm) for in-app approval, then report_delivery topic 'checkin' (or 'weigh_in' for opening measurements). If checkin.done or checkin.skipped, don't ask.",
   };
 }
 const getBriefing: ReadTool = {
@@ -636,9 +637,9 @@ const getDeliveryPreferences: ReadTool = {
   scope: "read:coach",
   method: "GET",
   summary:
-    "Scheduled pull of coach messages. FitPilot is the source of truth for WHEN to deliver: pullTimes (local, timezone), quiet hours with date exceptions, maxPerPull. Call it at each pull time (re-read every time; never hard-code the times). If deliverNow, send each item of pending in your own words, and ONLY after the send succeeded call report_delivery with its eventId. A failed send is not reported and is offered again at the next pull (same day). report_delivery is idempotent — retry it safely.",
-  input: z.object({}),
-  run: async (ctx) => {
+    "Scheduled pull of coach messages. FitPilot is the source of truth for WHEN to deliver: pullTimes (local, timezone), quiet hours with date exceptions, maxPerPull. Call it at each pull time (re-read every time; never hard-code the times). Every item in pending is CLAIMED for this call (no other run, retry or channel gets it): send each in your own words, and ONLY after the send succeeded call report_delivery with its eventId. Pass a pullId (e.g. the scheduled run id) so a retry of the same run gets the same items. A failed send is not reported; the claim expires after 15 minutes and the item is offered again at a later pull (same day). report_delivery is idempotent — retry it safely. Deliver coach messages ONLY from this tool.",
+  input: z.object({ pullId: z.string().trim().min(1).max(64).regex(/^[\w.:-]+$/).optional() }),
+  run: async (ctx, input: { pullId?: string } = {}) => {
     const { prefs, tz, quiet } = await readDeliveryPrefs(ctx.db, ctx.viewer.userId);
     const minutes = localMinutes(ctx.now, tz);
     const today = localDate(ctx.now, tz);
@@ -646,6 +647,19 @@ const getDeliveryPreferences: ReadTool = {
     const deliverNow = prefs.enabled && !quietNow;
     const c = await coordinationState(ctx.db, ctx.viewer.userId, new Date(ctx.now.getTime() - minutes * 60_000));
     const items = c.toDeliver.map((m) => ({ ...m, expiresAt: `${today}T23:59 (${tz})` }));
+    // Atomic claim (0016): only items THIS call wins are returned — two overlapping runs, a retry with a new
+    // pullId, or push at the same moment can never get the same item. The same pullId gets the same items back.
+    const claimId = `${ctx.token.id}:${input.pullId ?? crypto.randomUUID()}`;
+    let claims: "atomic" | "unavailable" = "atomic";
+    const pending: Array<(typeof items)[number] & { claimId: string; claimExpiresInMin: number }> = [];
+    if (deliverNow) {
+      for (const it of items) {
+        if (pending.length >= prefs.maxPerPull) break;
+        const r = await claimEvent(ctx.db, ctx.viewer.userId, it.eventId, "assistant", claimId, ctx.now);
+        if (r === "unavailable") claims = "unavailable"; // database without 0016: previous behaviour
+        if (r !== "lost") pending.push({ ...it, claimId, claimExpiresInMin: ASSISTANT_LEASE_MIN });
+      }
+    }
     return {
       source: "FitPilot (source of truth — do not hard-code these values)",
       mode: "pull",
@@ -660,13 +674,15 @@ const getDeliveryPreferences: ReadTool = {
       quietNow,
       deliverNow,
       nextPull: nextPull(ctx.now, tz, prefs),
-      pending: deliverNow ? items.slice(0, prefs.maxPerPull) : [],
+      pending,
       pendingTotal: items.length,
+      claims,
       deliveredTodayEventIds: c.assistantDeliveredEventIds,
       protocol: [
         "At each pullTimes entry (in timezone), call get_delivery_preferences.",
         "If deliverNow is false (quiet hours, an exception day, or delivery off): send nothing.",
-        "Send each pending item once, in your own words, before its expiresAt.",
+        "Each pending item is claimed for this call only: send it once, in your own words, before its expiresAt. Never send coach messages from get_briefing or from memory.",
+        "Retrying the same run? Call again with the same pullId — you get the same claimed items, never new duplicates.",
         "After a SUCCESSFUL send: report_delivery {topic, eventId, channel}. Never report before or without a successful send.",
         "Send failed → do not report; the item is offered again at the next pull while it is still relevant.",
         "report_delivery failed → retry it (idempotent; the same eventId is never delivered twice once reported).",

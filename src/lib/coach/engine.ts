@@ -13,6 +13,7 @@ import { getEnv, getVar } from "../cf";
 import { decideAll, decisionMessage, isMvpCandidate, whyText, type Decision } from "./decide";
 import { aiDecisionsEnabled, reviewDecision, type TextRunner } from "./decide-ai";
 import { loadDecisionContext } from "./decision-store";
+import { claimEvent, markDelivered, releaseClaim } from "./claims";
 import { runText } from "../ai/run";
 import { getFoodsByIds } from "../repo/foods";
 import {
@@ -170,6 +171,33 @@ export interface RunReport {
 
 const FUTURE_REASONS = ["plan_tomorrow", "trend_over"];
 
+/** Event prefixes that describe the SAME situation, whichever mechanism (old rules / decision layer) detects it. */
+export const SITUATIONS: Record<string, string[]> = { logging: ["quiet", "nolog"] };
+
+/** Drops an event when another event of the same situation was already sent today, or is stronger in this run. */
+export async function oneSituationPerDay(db: D1Database, s: Snapshot, events: CoachEvent[], dayStartUtc: Date, report: RunReport): Promise<CoachEvent[]> {
+  const prefixOf = (k: string) => k.split(":")[0];
+  const groupOf = (k: string) => Object.entries(SITUATIONS).find(([, ps]) => ps.includes(prefixOf(k)))?.[0] ?? null;
+  if (!events.some((e) => groupOf(e.dedupeKey))) return events;
+  let sentToday: string[] = [];
+  try {
+    const { results } = await db.prepare(`SELECT dedupe_key FROM coach_messages WHERE user_id = ? AND role = 'coach' AND dedupe_key IS NOT NULL AND created_at >= ?`).bind(s.userId, sqlTime(dayStartUtc)).all<{ dedupe_key: string }>();
+    sentToday = (results ?? []).map((r) => r.dedupe_key);
+  } catch {}
+  const taken = new Set(sentToday.map(groupOf).filter(Boolean) as string[]);
+  const out: CoachEvent[] = [];
+  for (const e of [...events].sort((a, b) => b.priority - a.priority)) {
+    const g = groupOf(e.dedupeKey);
+    if (g && taken.has(g) && !sentToday.includes(e.dedupeKey)) {
+      report.skipped.push({ key: e.dedupeKey, reason: `same_situation:${g}` });
+      continue;
+    }
+    if (g) taken.add(g);
+    out.push(e);
+  }
+  return out.sort((a, b) => b.priority - a.priority);
+}
+
 /**
  * Runs the MVP detectors' events through the decision layer. Non-MVP events (morning brief, evening
  * summary, check-in, water, weigh-in, progress…) pass through exactly as before.
@@ -232,8 +260,11 @@ export async function deliverDue(db: D1Database, s: Snapshot, x: Extras, opts: {
     }
     return true;
   });
+  // One situation, one message a day — across the old rules and the decision layer (e.g. "gone quiet" and
+  // "nothing logged today" are the same situation; only one of them may speak today).
+  const situational = await oneSituationPerDay(db, s, active, new Date(s.now.getTime() - s.minutes * 60_000), report);
   // Decision layer (MVP: nutrition + workouts): detectors propose, one decision weighs the whole picture.
-  const { events, decisions, partners } = await applyDecisions(db, s, active);
+  const { events, decisions, partners } = await applyDecisions(db, s, situational);
   report.decisions = decisions.map((d) => ({ eventId: d.eventId, verdict: d.verdict, reasonCode: d.reasonCode, engine: d.engine }));
   for (const d of decisions) if (d.verdict === "silence") report.skipped.push({ key: d.eventId, reason: `decision:${d.reasonCode}` });
 
@@ -315,9 +346,17 @@ export async function deliverDue(db: D1Database, s: Snapshot, x: Extras, opts: {
       report.skipped.push({ key: e.dedupeKey, reason: "duplicate_notification" });
       continue;
     }
+    // Atomic claim shared with the assistant channel (0016): only the channel that wins the event sends it.
+    const claim = await claimEvent(db, s.userId, e.dedupeKey, "push", notifId, s.now);
+    if (claim === "lost") {
+      await setNotificationStatus(db, notifId, "SKIPPED", "claimed by another channel");
+      report.skipped.push({ key: e.dedupeKey, reason: "claimed_by_assistant" });
+      continue;
+    }
     const subs = await listPushSubs(db, s.userId);
     if (!subs.length) {
       await setNotificationStatus(db, notifId, "NO_SUBSCRIPTION");
+      if (claim === "won") await releaseClaim(db, s.userId, e.dedupeKey, notifId);
       report.skipped.push({ key: e.dedupeKey, reason: "no_subscription" });
       continue;
     }
@@ -331,6 +370,10 @@ export async function deliverDue(db: D1Database, s: Snapshot, x: Extras, opts: {
       else lastErr = r.error ?? `HTTP ${r.status}`;
     }
     await setNotificationStatus(db, notifId, anyOk ? "SENT" : "FAILED", anyOk ? null : lastErr);
+    if (claim === "won") {
+      if (anyOk) await markDelivered(db, s.userId, e.dedupeKey, "push", s.now);
+      else await releaseClaim(db, s.userId, e.dedupeKey, notifId);
+    }
     if (anyOk) {
       if (rec) await markChannel(db, s.userId, e.dedupeKey, "push");
       report.pushed.push(e.dedupeKey);

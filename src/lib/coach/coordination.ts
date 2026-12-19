@@ -3,6 +3,7 @@
 //   in-app coach then skips the same reminder that day;
 // - get_briefing tells the assistant what FitPilot already showed/sent and what's pending.
 // FitPilot works fully without any assistant: every query here fails soft to "nothing".
+import { claimStates } from "./claims";
 
 /** Delivery topic (from report_delivery) → coach event dedupe-key prefix. */
 const TOPIC_TO_EVENT: Record<string, string> = {
@@ -99,7 +100,7 @@ export async function coordinationState(db: D1Database, userId: string, dayStart
   const delivered = await deliveredTopicsSince(db, userId, dayStart);
   const deliveredIds = await deliveredEventIdsSince(db, userId, dayStart);
   const pushedKeys = new Set(((pushes.results ?? []) as Array<{ dedupe_key: string | null }>).map((n) => n.dedupe_key).filter(Boolean));
-  const toDeliver = ((msgs.results ?? []) as Array<{ dedupe_key: string | null; body: string; data_json: string | null; read_at: string | null; created_at: string }>)
+  const toDeliverAll = ((msgs.results ?? []) as Array<{ dedupe_key: string | null; body: string; data_json: string | null; read_at: string | null; created_at: string }>)
     .filter((m) => m.dedupe_key && !m.read_at && !pushedKeys.has(m.dedupe_key) && !deliveredIds.includes(m.dedupe_key) && topicOf(m.dedupe_key) && !delivered.includes(topicOf(m.dedupe_key)!))
     .map((m) => {
       const [title, ...rest] = m.body.split("\n");
@@ -115,6 +116,12 @@ export async function coordinationState(db: D1Database, userId: string, dayStart
       // Only messages that came from the decision layer carry `decision` (older items keep their exact shape).
       return { eventId: m.dedupe_key!, topic: topicOf(m.dedupe_key!)!, title, body: rest.join("\n"), url, createdAt: m.created_at, ...(decision ? { decision } : {}) };
     });
+  // Delivery claims (0016): an event already delivered by any channel, or held by push right now, is never offered.
+  const claims = await claimStates(db, userId, toDeliverAll.map((m) => m.eventId), new Date());
+  const toDeliver = toDeliverAll.filter((m) => {
+    const c = claims.get(m.eventId);
+    return !c || (c.status !== "delivered" && c.channel !== "push");
+  });
   return {
     toDeliver,
     coachMessagesToday: ((msgs.results ?? []) as Array<{ kind: string; created_at: string }>).map((m) => ({ kind: m.kind, time: t(m.created_at) })),

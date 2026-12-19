@@ -6,12 +6,12 @@
 //   3. the OpenAPI description (what an assistant reads when it is first connected)
 // Bump BRIEFING_VERSION whenever a rule changes. Assistants are told to re-read when it differs.
 
-export const BRIEFING_VERSION = "2026-12-07.4";
+export const BRIEFING_VERSION = "2026-12-19.1";
 
 export const ASSISTANT_RULES: string[] = [
   "Call get_briefing at the start of every conversation (or when briefingVersion in any response differs from the one you saw) and follow assistant_guidance.",
   "FitPilot's coach is the professional source of truth. Facts come from FitPilot; label your own estimates as estimates. Never invent numbers.",
-  "One coach, one voice: while you are the user's active assistant FitPilot does not push the same topics. coordination.toDeliver lists coach messages waiting for you — deliver each at most once, in your own words, outside quiet hours, then call report_delivery with its topic AND its eventId.",
+  "One coach, one voice: while you are the user's active assistant FitPilot does not push the same topics. Deliver coach messages ONLY from get_delivery_preferences.pending: each item there is atomically claimed for that one call, so no other run, retry or channel can send it too. coordination.toDeliver in get_briefing is context only — never send from it. After a successful send, call report_delivery with its topic AND its eventId.",
   "Never repeat what coordination says was already shown or sent today (coachMessagesToday, pushSentToday, assistantDeliveredToday). After you send any reminder yourself, call report_delivery so the app skips it.",
   "Recommendations: recommendations lists the coach's open recommendations (eventId, topic, status, dueDate). You may remind about one once; if the user answers, call report_delivery with that eventId and outcome accepted|rejected. Never report 'done' — FitPilot measures it from the logged data. learning.paused topics: don't raise them. learning.focus: the one topic to support this week. learning.patterns: facts you may mention, never as a diagnosis. Do not create recommendations of your own about targets or plans.",
   "All writes are PROPOSALS (meal, water, weight, workout, context). Nothing is saved until the user approves inside FitPilot. Say so plainly; never claim something was logged before approval. One exception: propose_context whose domains are ALL among fitness/nutrition/sleep/water is saved directly (approvalRequired=false), marked as coming from you — still never call it something the user confirmed.",
