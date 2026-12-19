@@ -67,7 +67,8 @@ export default function AuthForm({ mode, next, top }: { mode: "login" | "signup"
         <label className="block">
           <span className="mb-1.5 block text-sm font-medium">סיסמה</span>
           <input type="password" required minLength={signup ? PASSWORD_MIN_CHARS : undefined} autoComplete={signup ? "new-password" : "current-password"} value={password} onChange={(e) => setPassword(e.target.value)} className="h-12 w-full rounded-[14px] border border-line bg-paper px-3 ltr" />
-          {signup && <span className="mt-1 block text-xs text-muted">לפחות {PASSWORD_MIN_CHARS} תווים</span>}
+          {/* One string (not three text nodes) so the spaces survive any rendering or text extraction. */}
+          {signup && <span data-testid="password-hint" className="mt-1 block text-xs text-muted">{`לפחות ${PASSWORD_MIN_CHARS} תווים`}</span>}
         </label>
         {error && <p role="alert" className="text-sm text-bad">{error}</p>}
         <Button type="submit" size="lg" className="w-full" disabled={loading}>
