@@ -1,4 +1,6 @@
 "use client";
+import { setPushWanted, syncPush, type PushReport } from "@/lib/push/client";
+import type { PushState } from "@/lib/push/state";
 import { useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { signOut } from "next-auth/react";
@@ -38,11 +40,23 @@ function Toggle({ label, desc, on, onChange }: { label: string; desc?: string; o
   );
 }
 
-function urlB64ToUint8Array(base64: string) {
-  const padding = "=".repeat((4 - (base64.length % 4)) % 4);
-  const raw = atob((base64 + padding).replace(/-/g, "+").replace(/_/g, "/"));
-  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+/** One honest sentence per real push state. "On" is said only when this device will actually receive. */
+function pushLabel(st: PushState | "loading", lang: "he" | "en"): string {
+  const t: Record<PushState | "loading", [string, string]> = {
+    loading: ["בודק את מצב ההתראות במכשיר…", "Checking this device…"],
+    on: ["התראות פעילות במכשיר הזה — המכשיר רשום בשרת ומקבל.", "On — this device is registered and receives."],
+    off: ["התראות כבויות במכשיר הזה (אין מנוי בדפדפן).", "Off for this device (no browser subscription)."],
+    denied: ["ההתראות חסומות בהגדרות הדפדפן. כדי לקבל: לאפשר התראות לאתר בהגדרות הדפדפן, ואז לחזור לכאן.", "Blocked in browser settings. Allow notifications for this site, then come back."],
+    unsupported: ["הדפדפן לא תומך בהתראות. ב-iPhone: שיתוף ← הוספה למסך הבית, ואז לפתוח משם.", "This browser can't do push. On iPhone: Share → Add to Home Screen, then open from there."],
+    not_configured: ["התראות Push לא הוגדרו בשרת. ההודעות מופיעות בתוך האפליקציה.", "Push isn't configured on the server. Messages appear inside the app."],
+    server_keys_invalid: ["מפתחות ה-Push בשרת אינם זוג תואם, ולכן אף התראה לא תגיע. צריך לתקן את ההגדרה בשרת.", "The server's push keys don't match, so nothing can be delivered. The server setting must be fixed."],
+    server_missing: ["הדפדפן מנוי, אבל השרת לא מכיר את המכשיר — לא יישלחו אליו התראות עד שירשם מחדש.", "The browser is subscribed but the server doesn't know this device — nothing is sent until it re-registers."],
+    key_mismatch: ["המנוי בדפדפן נוצר עם מפתח שרת ישן, ולכן ההתראות נדחות. צריך לרשום מחדש.", "This subscription was made with an old server key, so pushes are rejected. Re-register."],
+    failing: ["המכשיר רשום, אבל השליחות האחרונות אליו נכשלו.", "Registered, but recent sends to this device failed."],
+  };
+  return t[st][lang === "he" ? 0 : 1];
 }
+
 
 export default function SettingsPanel({
   lang,
@@ -78,20 +92,22 @@ export default function SettingsPanel({
   const [prefs, setPrefs] = useState(profile.dietary_prefs ?? "");
   const [allergies, setAllergies] = useState(profile.allergies ?? "");
   const [memory, setMemory] = useState(initialMemory);
-  const [pushState, setPushState] = useState<"unsupported" | "denied" | "off" | "on" | "loading">("loading");
+  // The REAL state of this device (browser subscription + server registration + valid server keys), not a toggle.
+  const [pushState, setPushState] = useState<PushState | "loading">("loading");
   // Server view of this device: the browser alone can say "subscribed" while the server dropped it.
   const [pushDiag, setPushDiag] = useState<{ thisDevice: "registered" | "failing" | "missing" | null; lastSuccessAt: string | null; lastNotification: { status: string; error: string | null; createdAt: string } | null } | null>(null);
-  async function loadPushDiag(endpoint: string | null) {
-    const r = await fetch("/api/push/status", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ endpoint }) });
-    if (r.ok) setPushDiag(await r.json());
+  async function applyReport(r: PushReport) {
+    setPushState(r.state);
+    setPushDiag(r.diag);
+    return r;
   }
   async function reRegister() {
-    const reg = await navigator.serviceWorker.getRegistration();
-    const sub = await reg?.pushManager.getSubscription();
-    if (!sub) return setPushState("off");
-    const r = await fetch("/api/push/subscribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sub.toJSON()) });
-    toast(r.ok ? L(lang, "המכשיר נרשם מחדש להתראות", "Device re-registered") : L(lang, "הרישום נכשל", "Re-registration failed"), r.ok ? "ok" : "error");
-    loadPushDiag(sub.endpoint);
+    try {
+      const r = await applyReport(await syncPush({ repair: true, create: true }));
+      toast(r.state === "on" ? L(lang, "המכשיר נרשם מחדש להתראות", "Device re-registered") : L(lang, "הרישום לא הושלם — ראו את ההסבר למטה", "Re-registration didn't complete — see below"), r.state === "on" ? "ok" : "error");
+    } catch {
+      toast(L(lang, "הרישום נכשל", "Re-registration failed"), "error");
+    }
   }
   const [editTargets, setEditTargets] = useState(false);
   const [t, setT] = useState(target ?? { calories: 2000, protein: 140, carbs: 200, fat: 65 });
@@ -123,14 +139,9 @@ export default function SettingsPanel({
   }, [lang]);
 
   useEffect(() => {
-    (async () => {
-      if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return setPushState("unsupported");
-      if (Notification.permission === "denied") return setPushState("denied");
-      const reg = await navigator.serviceWorker.getRegistration();
-      const sub = await reg?.pushManager.getSubscription();
-      setPushState(sub ? "on" : "off");
-      if (sub) loadPushDiag(sub.endpoint);
-    })().catch(() => setPushState("unsupported"));
+    // Real state on open; repairs what it can without a prompt (lost server registration, old server key).
+    syncPush({ repair: true }).then(applyReport).catch(() => setPushState("unsupported"));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function save(patch: Record<string, unknown>, quiet = false) {
@@ -143,22 +154,14 @@ export default function SettingsPanel({
   async function enablePush() {
     setPushState("loading");
     try {
-      const keyRes = await fetch("/api/push/public-key");
-      const { publicKey } = (await keyRes.json()) as { publicKey: string | null };
-      if (!publicKey) {
-        toast(L(lang, "ההתראות עוד לא הוגדרו בשרת (מפתחות VAPID).", "Push isn't configured on the server yet (VAPID keys)."), "error");
-        return setPushState("off");
-      }
       const perm = await Notification.requestPermission();
       if (perm !== "granted") return setPushState(perm === "denied" ? "denied" : "off");
-      const reg = await navigator.serviceWorker.register("/sw.js");
-      await navigator.serviceWorker.ready;
-      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8Array(publicKey) });
-      const res = await fetch("/api/push/subscribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sub.toJSON()) });
-      if (!res.ok) throw new Error();
-      setPushState("on");
-      setS({ ...s, notifications_enabled: 1 });
-      toast(L(lang, "ההתראות הופעלו במכשיר הזה", "Notifications enabled on this device"));
+      setPushWanted(true);
+      const r = await applyReport(await syncPush({ repair: true, create: true }));
+      if (r.state === "on") {
+        setS({ ...s, notifications_enabled: 1 });
+        toast(L(lang, "ההתראות הופעלו במכשיר הזה", "Notifications enabled on this device"));
+      } else toast(L(lang, "ההרשמה לא הושלמה — ראו את ההסבר במסך", "Not completed — see the explanation on screen"), "error");
     } catch {
       toast(L(lang, "לא הצלחתי להפעיל התראות. ב-iPhone צריך קודם להוסיף את האפליקציה למסך הבית.", "Couldn't enable notifications. On iPhone, add the app to your Home Screen first."), "error");
       setPushState("off");
@@ -166,6 +169,7 @@ export default function SettingsPanel({
   }
 
   async function disablePush() {
+    setPushWanted(false);
     const reg = await navigator.serviceWorker.getRegistration();
     const sub = await reg?.pushManager.getSubscription();
     if (sub) {
@@ -226,12 +230,13 @@ export default function SettingsPanel({
         <div className="flex items-center gap-3 rounded-[14px] bg-surface-2 p-3">
           {pushState === "on" ? <Bell size={20} className="text-sage" /> : <BellOff size={20} className="text-muted" />}
           <div className="min-w-0 flex-1 text-sm">
-            {pushState === "on" ? L(lang, "התראות פעילות במכשיר הזה", "On for this device") : pushState === "denied" ? L(lang, "ההתראות חסומות בהגדרות הדפדפן", "Blocked in browser settings") : pushState === "unsupported" ? L(lang, "הדפדפן לא תומך בהתראות. ב-iPhone: שיתוף ← הוספה למסך הבית, ואז לפתוח משם.", "This browser can't do push. On iPhone: Share → Add to Home Screen, then open from there.") : L(lang, "התראות כבויות במכשיר הזה", "Off for this device")}
+            <span data-testid="push-state" data-state={pushState}>{pushLabel(pushState, lang)}</span>
           </div>
           {pushState === "off" && <Button size="sm" onClick={enablePush} disabled={!pushConfigured}>{L(lang, "הפעלה", "Enable")}</Button>}
           {pushState === "on" && <Button size="sm" variant="secondary" onClick={disablePush}>{L(lang, "כיבוי", "Disable")}</Button>}
+          {(pushState === "server_missing" || pushState === "key_mismatch" || pushState === "failing") && <Button size="sm" onClick={reRegister}>{L(lang, "תיקון", "Fix")}</Button>}
         </div>
-        {pushState === "on" && pushDiag && (
+        {(pushState === "on" || pushState === "failing" || pushState === "server_missing") && pushDiag && (
           <div className="mt-2 rounded-[12px] bg-surface-2 p-3 text-xs" data-testid="push-diag">
             {pushDiag.thisDevice === "registered" ? (
               <p>{L(lang, "המכשיר רשום בשרת לקבלת התראות.", "This device is registered on the server.")}</p>
@@ -265,9 +270,7 @@ export default function SettingsPanel({
                     ? L(lang, "מפתחות Push לא מוגדרים בשרת.", "Push keys are not configured on the server.")
                     : L(lang, `השליחה נכשלה${d.errors?.[0] ? `: ${d.errors[0]}` : ""}`, `Send failed${d.errors?.[0] ? `: ${d.errors[0]}` : ""}`);
               toast(msg, delivered ? "ok" : "error");
-              const reg = await navigator.serviceWorker.getRegistration();
-              const sub = await reg?.pushManager.getSubscription();
-              loadPushDiag(sub?.endpoint ?? null);
+              syncPush({ repair: false }).then(applyReport).catch(() => {});
             }}
             className="mt-2 text-sm font-medium text-coral-strong"
           >

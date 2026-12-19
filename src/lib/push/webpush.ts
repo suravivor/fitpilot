@@ -52,6 +52,22 @@ async function importVapidPrivateKey(keys: VapidKeys): Promise<CryptoKey> {
   return crypto.subtle.importKey("jwk", jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
 }
 
+/**
+ * True only when VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY are one matching P-256 pair: sign with the private key,
+ * verify with the public key. A mismatched pair "looks configured" but every push service rejects it (403).
+ */
+export async function vapidPairValid(keys: VapidKeys): Promise<boolean> {
+  try {
+    const priv = await importVapidPrivateKey(keys);
+    const pub = await crypto.subtle.importKey("raw", b64urlDecode(keys.publicKey), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    const data = new TextEncoder().encode("fitpilot-vapid-self-check");
+    const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, priv, data);
+    return await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, pub, sig, data);
+  } catch {
+    return false;
+  }
+}
+
 export async function vapidAuthHeader(endpoint: string, keys: VapidKeys, expSeconds = 12 * 3600): Promise<string> {
   const aud = new URL(endpoint).origin;
   const header = b64urlEncode(enc.encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));

@@ -200,7 +200,7 @@ describe("chat: double submit / retry / replay", () => {
     const rows = await db.prepare(`SELECT role FROM coach_messages WHERE user_id = ? AND dedupe_key IN ('chat:req-abc-12345', 'chat-reply:req-abc-12345')`).bind(U).all<{ role: string }>();
     expect(rows.results?.filter((r) => r.role === "user")).toHaveLength(1);
     expect(rows.results?.filter((r) => r.role === "coach")).toHaveLength(1);
-    const late = await (await send()).json();
+    const late = (await (await send()).json()) as { duplicateRequest: boolean; messages: unknown[] };
     expect(late.duplicateRequest).toBe(true);
     expect(late.messages).toHaveLength(2);
   });

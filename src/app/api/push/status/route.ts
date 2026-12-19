@@ -3,6 +3,7 @@ import { getDb } from "@/lib/cf";
 import { json, readJson, withViewer } from "@/lib/api";
 import { pushStatus } from "@/lib/repo/coach";
 import { vapidKeys } from "@/lib/coach/engine";
+import { vapidPairValid } from "@/lib/push/webpush";
 
 export const runtime = "edge";
 
@@ -13,5 +14,7 @@ const schema = z.object({ endpoint: z.string().url().max(1000).nullable().option
 export const POST = withViewer(async ({ viewer, req }) => {
   const b = await readJson(req, schema);
   const st = await pushStatus(getDb(), viewer.userId, b.endpoint ?? null);
-  return json({ serverConfigured: !!vapidKeys(), ...st });
+  const keys = vapidKeys();
+  // serverKeysValid: the key pair really matches (a "configured" but mismatched pair fails every send).
+  return json({ serverConfigured: !!keys, serverKeysValid: keys ? await vapidPairValid(keys) : false, publicKey: keys?.publicKey ?? null, ...st });
 });

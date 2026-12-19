@@ -41,3 +41,30 @@ self.addEventListener("notificationclick", (event) => {
     })])
   );
 });
+
+// The browser rotated or expired the subscription. Without this the server keeps the dead endpoint (→ 410 →
+// deleted) and never learns the new one: notifications stop silently. Re-subscribe with the server's CURRENT key
+// and register the new endpoint (same-origin, the user's own session cookie); drop the old one.
+function b64ToBytes(b64) {
+  const pad = "=".repeat((4 - (b64.length % 4)) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+}
+self.addEventListener("pushsubscriptionchange", (event) => {
+  const oldEndpoint = event.oldSubscription ? event.oldSubscription.endpoint : null;
+  event.waitUntil(
+    (async () => {
+      let sub = event.newSubscription || null;
+      if (!sub) {
+        const r = await fetch("/api/push/public-key", { credentials: "same-origin" });
+        const { publicKey } = r.ok ? await r.json() : { publicKey: null };
+        if (!publicKey) return;
+        sub = await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(publicKey) });
+      }
+      await fetch("/api/push/subscribe", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(sub.toJSON()) });
+      if (oldEndpoint && oldEndpoint !== sub.endpoint) {
+        await fetch("/api/push/subscribe", { method: "DELETE", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ endpoint: oldEndpoint }) });
+      }
+    })().catch(() => {})
+  );
+});
