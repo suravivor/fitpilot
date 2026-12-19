@@ -11,9 +11,12 @@ export const runtime = "edge";
 export async function GET() {
   const userId = await getUserId();
   if (!userId) return NextResponse.json({ error: "UNAUTHENTICATED" }, { status: 401 });
-  const ids = await listIdentities(getDb(), userId);
+  const db = getDb();
+  const [ids, pw] = await Promise.all([listIdentities(db, userId), db.prepare(`SELECT length(password_hash) AS n FROM users WHERE id = ?`).bind(userId).first<{ n: number | null }>()]);
   return NextResponse.json({
     configured: Object.fromEntries(PROVIDERS.map((p) => [p, !!providerConfig(p)])),
+    // The truth for "Email & password": a real password hash exists (Google-only accounts have none).
+    hasPassword: Number(pw?.n ?? 0) > 10,
     identities: ids.map((i) => ({ id: i.id, provider: i.provider, email: i.email_is_private ? null : i.email, privateEmail: !!i.email_is_private, linkedAt: i.created_at, lastLoginAt: i.last_login_at })),
   });
 }
