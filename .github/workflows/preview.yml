@@ -1,0 +1,76 @@
+# FitPilot — Preview deploy: branch free-compat → Cloudflare Pages project "fitpilot", preview branch "free-compat",
+# bound ONLY to the isolated Preview D1. Runs in GitHub's cloud; the operator only uses the GitHub web UI.
+# Fail-safe: refuses to run (nothing deployed, no database touched) until the repository variable PREVIEW_D1_ID
+# holds a D1 UUID that is NOT the Production database, and both Cloudflare secrets exist.
+name: Preview deploy (free-compat → isolated Preview D1)
+
+on:
+  push:
+    branches: [free-compat]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fitpilot-preview
+  cancel-in-progress: false
+
+env:
+  BUILD_ID: hybridfix-202612191015
+  PROD_D1_ID: 8bb17311-926c-4dcf-bb56-f09c9332218e
+  PREVIEW_D1_ID: ${{ vars.PREVIEW_D1_ID }}
+  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+  CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+jobs:
+  preview:
+    if: github.ref == 'refs/heads/free-compat'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Safety gate — isolated Preview database only
+        run: |
+          set -euo pipefail
+          [ -n "${CLOUDFLARE_API_TOKEN}" ] || { echo "::error::Secret CLOUDFLARE_API_TOKEN is not set. Nothing deployed."; exit 1; }
+          [ -n "${CLOUDFLARE_ACCOUNT_ID}" ] || { echo "::error::Secret CLOUDFLARE_ACCOUNT_ID is not set. Nothing deployed."; exit 1; }
+          echo "${PREVIEW_D1_ID}" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' || { echo "::error::Repository variable PREVIEW_D1_ID is missing or is not a D1 database UUID. Nothing deployed."; exit 1; }
+          [ "${PREVIEW_D1_ID}" != "${PROD_D1_ID}" ] || { echo "::error::PREVIEW_D1_ID is the PRODUCTION database. Refusing."; exit 1; }
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck and full test suite
+        run: npm run typecheck && npm test
+
+      - name: Point [env.preview] at the isolated Preview database (this CI copy only)
+        run: |
+          set -euo pipefail
+          grep -q 'REPLACE-WITH-ISOLATED-PREVIEW-D1-ID' wrangler.toml
+          sed -i "s/REPLACE-WITH-ISOLATED-PREVIEW-D1-ID/${PREVIEW_D1_ID}/" wrangler.toml
+          [ "$(grep -c "${PROD_D1_ID}" wrangler.toml)" = "1" ] || { echo "::error::Unexpected Production database references in wrangler.toml"; exit 1; }
+          grep -A3 'env.preview.d1_databases' wrangler.toml
+
+      - name: Migrations 0001–0016 on the isolated Preview database only
+        run: npx --yes wrangler@4.170.0 d1 migrations apply fitpilot_db_isolated_preview --remote --env preview
+
+      - name: Build
+        run: FITPILOT_BUILD="${BUILD_ID}" npx @cloudflare/next-on-pages
+
+      - name: Deploy to Pages preview branch free-compat
+        run: npx --yes wrangler@4.170.0 pages deploy .vercel/output/static --project-name fitpilot --branch free-compat --commit-dirty=true
+
+      - name: Verify the Preview answers with this build
+        run: |
+          for i in $(seq 1 20); do
+            b=$(curl -fsS https://free-compat.fitpilot.pages.dev/api/health | sed -n 's/.*"build":"\([^"]*\)".*/\1/p' || true)
+            if [ "$b" = "${BUILD_ID}" ]; then echo "Preview live: $b"; exit 0; fi
+            sleep 15
+          done
+          echo "::error::https://free-compat.fitpilot.pages.dev did not report ${BUILD_ID}"; exit 1

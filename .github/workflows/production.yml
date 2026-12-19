@@ -1,0 +1,138 @@
+# FitPilot — Production deploy: branch main → Cloudflare Pages project "fitpilot", production branch "main"
+# (https://fitpilot.pages.dev). MANUAL ONLY (Actions → this workflow → Run workflow, on branch main), and only for
+# the exact build Raviv approved. Order: verified full backup → only pending migrations (0016) → data check →
+# build → deploy → live check. Never runs on push.
+name: Production deploy (main → fitpilot.pages.dev) — manual, approved build only
+
+on:
+  workflow_dispatch:
+    inputs:
+      approved_build:
+        description: "Exact build Raviv approved (must be hybridfix-202612191015)"
+        required: true
+      confirm:
+        description: "Type DEPLOY-PRODUCTION"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fitpilot-production
+  cancel-in-progress: false
+
+env:
+  BUILD_ID: hybridfix-202612191015
+  PROD_DB: fitpilot_db_preview
+  PROD_D1_ID: 8bb17311-926c-4dcf-bb56-f09c9332218e
+  PREVIEW_D1_ID: ${{ vars.PREVIEW_D1_ID }}
+  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+  CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+  WR: npx --yes wrangler@4.170.0
+
+jobs:
+  production:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Approval gate
+        env:
+          APPROVED: ${{ inputs.approved_build }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set -euo pipefail
+          [ "${APPROVED}" = "${BUILD_ID}" ] || { echo "::error::approved_build '${APPROVED}' is not ${BUILD_ID}. Nothing done."; exit 1; }
+          [ "${CONFIRM}" = "DEPLOY-PRODUCTION" ] || { echo "::error::confirm must be DEPLOY-PRODUCTION. Nothing done."; exit 1; }
+          [ -n "${CLOUDFLARE_API_TOKEN}" ] && [ -n "${CLOUDFLARE_ACCOUNT_ID}" ] || { echo "::error::Cloudflare secrets missing. Nothing done."; exit 1; }
+          echo "${PREVIEW_D1_ID}" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' && [ "${PREVIEW_D1_ID}" != "${PROD_D1_ID}" ] || { echo "::error::PREVIEW_D1_ID must be the isolated Preview D1 (the deploy uploads the whole wrangler.toml). Nothing done."; exit 1; }
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck and full test suite
+        run: npm run typecheck && npm test
+
+      - name: Complete wrangler.toml (Preview section → isolated Preview D1; Production section unchanged)
+        run: |
+          set -euo pipefail
+          sed -i "s/REPLACE-WITH-ISOLATED-PREVIEW-D1-ID/${PREVIEW_D1_ID}/" wrangler.toml
+          [ "$(grep -c "${PROD_D1_ID}" wrangler.toml)" = "1" ]
+
+      - name: Applied migrations BEFORE (must be 0001–0015, or 0001–0016 if already applied)
+        run: |
+          set -euo pipefail
+          ${WR} d1 execute ${PROD_DB} --remote --json --command "SELECT name FROM d1_migrations ORDER BY id" > migrations-before.json
+          node -e '
+            const rows = JSON.parse(require("fs").readFileSync("migrations-before.json","utf8"))[0].results.map(r => r.name);
+            const want = require("fs").readdirSync("migrations").filter(f => f.endsWith(".sql")).sort();
+            const ok15 = JSON.stringify(rows) === JSON.stringify(want.slice(0, 15));
+            const ok16 = JSON.stringify(rows) === JSON.stringify(want);
+            console.log("applied:", rows.join(", "));
+            if (!ok15 && !ok16) { console.error("::error::Production migrations are not exactly 0001–0015 (or 0001–0016). STOP — nothing changed."); process.exit(1); }
+          '
+
+      - name: Full backup of Production D1 + row counts + Time Travel bookmark
+        run: |
+          set -euo pipefail
+          ${WR} d1 export ${PROD_DB} --remote --output prod-backup.sql
+          test -s prod-backup.sql
+          grep -q 'CREATE TABLE' prod-backup.sql
+          grep -Eq 'CREATE TABLE (IF NOT EXISTS )?"?users"?' prod-backup.sql
+          ${WR} d1 execute ${PROD_DB} --remote --json --command "SELECT (SELECT COUNT(*) FROM users) AS users, (SELECT COUNT(*) FROM meals) AS meals, (SELECT COUNT(*) FROM workouts) AS workouts, (SELECT COUNT(*) FROM coach_memory) AS coach_memory, (SELECT COUNT(*) FROM coach_messages) AS coach_messages, (SELECT COUNT(*) FROM auth_identities) AS auth_identities, (SELECT COUNT(*) FROM assistant_tokens) AS assistant_tokens, (SELECT COUNT(*) FROM push_subscriptions) AS push_subscriptions" > counts-before.json
+          ${WR} d1 time-travel info ${PROD_DB} | tee time-travel-before.txt
+          ls -la prod-backup.sql
+
+      - name: Keep the backup (workflow artifact, 30 days)
+        uses: actions/upload-artifact@v4
+        with:
+          name: prod-backup-${{ github.run_id }}
+          path: |
+            prod-backup.sql
+            counts-before.json
+            migrations-before.json
+            time-travel-before.txt
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: "Apply ONLY pending migrations (expected: 0016_delivery_claims.sql)"
+        run: ${WR} d1 migrations apply ${PROD_DB} --remote
+
+      - name: Verify migrations and data AFTER
+        run: |
+          set -euo pipefail
+          ${WR} d1 execute ${PROD_DB} --remote --json --command "SELECT name FROM d1_migrations ORDER BY id" > migrations-after.json
+          ${WR} d1 execute ${PROD_DB} --remote --json --command "SELECT name FROM sqlite_master WHERE type='table' AND name='delivery_claims'" > claims-table.json
+          ${WR} d1 execute ${PROD_DB} --remote --json --command "SELECT (SELECT COUNT(*) FROM users) AS users, (SELECT COUNT(*) FROM meals) AS meals, (SELECT COUNT(*) FROM workouts) AS workouts, (SELECT COUNT(*) FROM coach_memory) AS coach_memory, (SELECT COUNT(*) FROM coach_messages) AS coach_messages, (SELECT COUNT(*) FROM auth_identities) AS auth_identities, (SELECT COUNT(*) FROM assistant_tokens) AS assistant_tokens, (SELECT COUNT(*) FROM push_subscriptions) AS push_subscriptions" > counts-after.json
+          node -e '
+            const fs = require("fs"); const r = f => JSON.parse(fs.readFileSync(f,"utf8"))[0].results;
+            const names = r("migrations-after.json").map(x => x.name);
+            const want = fs.readdirSync("migrations").filter(f => f.endsWith(".sql")).sort();
+            if (JSON.stringify(names) !== JSON.stringify(want)) { console.error("::error::Applied migrations are not exactly 0001–0016:", names); process.exit(1); }
+            if (r("claims-table.json").length !== 1) { console.error("::error::delivery_claims table missing"); process.exit(1); }
+            const b = r("counts-before.json")[0], a = r("counts-after.json")[0];
+            const lost = Object.keys(b).filter(k => a[k] < b[k]);
+            if (lost.length) { console.error("::error::Rows lost:", lost, b, a, "— restore from the backup artifact."); process.exit(1); }
+            console.log("0001–0016 applied; delivery_claims present; no rows lost", a);
+          '
+
+      - name: Build
+        run: FITPILOT_BUILD="${BUILD_ID}" npx @cloudflare/next-on-pages
+
+      - name: Deploy to Production (Pages branch main)
+        run: ${WR} pages deploy .vercel/output/static --project-name fitpilot --branch main --commit-dirty=true
+
+      - name: Verify https://fitpilot.pages.dev answers with this build
+        run: |
+          for i in $(seq 1 20); do
+            b=$(curl -fsS https://fitpilot.pages.dev/api/health | sed -n 's/.*"build":"\([^"]*\)".*/\1/p' || true)
+            if [ "$b" = "${BUILD_ID}" ]; then echo "Production live: $b"; exit 0; fi
+            sleep 15
+          done
+          echo "::error::fitpilot.pages.dev did not report ${BUILD_ID}. Roll back in the Cloudflare dashboard (Deployments → previous production deployment → Rollback)."; exit 1

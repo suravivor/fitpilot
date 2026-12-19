@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getDb } from "@/lib/cf";
 import { getUserId } from "@/lib/session";
 import { resolveInsightApproval } from "@/lib/db";
+import { isSameOrigin } from "@/lib/connect/origin";
 
 export const runtime = "edge";
 
@@ -14,6 +15,8 @@ const schema = z.object({
 export async function POST(req: Request) {
   const userId = await getUserId();
   if (!userId) return NextResponse.json({ error: "UNAUTHENTICATED" }, { status: 401 });
+  // Approving changes targets: only FitPilot's own pages may call this (no cross-site POST).
+  if (!isSameOrigin(req)) return NextResponse.json({ error: "FORBIDDEN_ORIGIN" }, { status: 403 });
 
   const body = await req.json().catch(() => null);
   const parsed = schema.safeParse(body);

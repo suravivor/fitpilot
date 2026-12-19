@@ -2,7 +2,9 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Barcode, Camera, Copy, Heart, Mic, Search, Trash2, X } from "lucide-react";
+import { Barcode, Camera, Copy, Heart, Mic, Search, Trash2, X, Zap } from "lucide-react";
+import QuickAdd from "./QuickAdd";
+import { similarEntries, type DayMeal } from "@/lib/food/duplicates";
 import { L, newRequestId, type Lang } from "@/lib/i18n-inline";
 import { Sheet } from "../ui/Sheet";
 import { Button } from "../ui/Button";
@@ -13,13 +15,16 @@ import FoodSearch from "./FoodSearch";
 import AmountPicker from "./AmountPicker";
 import BarcodeScanner from "./BarcodeScanner";
 import CreateFood from "./CreateFood";
-import { SLOT_LABEL, slotNow, type FoodLite, type Slot } from "./types";
+import { SLOT_LABEL, slotNow, type ChosenUnit, type FoodLite, type Slot } from "./types";
 
-type Tab = "search" | "saved" | "barcode" | "voice";
+type Tab = "search" | "quick" | "saved" | "barcode" | "voice";
 
 interface SavedMeal {
   id: string;
   name: string;
+  kind?: string;
+  servings?: number | null;
+  perServing?: { calories: number; protein: number } | null;
   calories: number;
   protein: number;
   items: Array<{ food_name: string }>;
@@ -42,9 +47,25 @@ export default function LogHub({ lang, slot: slotParam, date, initialTab }: { la
   const [creating, setCreating] = useState<{ name: string; barcode?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [added, setAdded] = useState(0);
+  // Non-blocking duplicate warning (task 2.4): resolved by "add anyway" or "cancel".
+  const [dup, setDup] = useState<{ names: string[]; resolve: (go: boolean) => void } | null>(null);
+
+  async function confirmIfDuplicate(body: { mealSlot?: string | null; items: Array<{ foodId?: string | null; name: string }> }): Promise<boolean> {
+    try {
+      const r = await fetch(`/api/meals${date ? `?date=${date}` : ""}`, { cache: "no-store" });
+      if (!r.ok) return true; // never block logging because the check failed
+      const d = (await r.json()) as { meals?: DayMeal[] };
+      const hits = similarEntries(body.items, d.meals ?? [], body.mealSlot ?? null);
+      if (!hits.length) return true;
+      return await new Promise<boolean>((resolve) => setDup({ names: [...new Set(hits.map((h) => h.name))], resolve }));
+    } catch {
+      return true;
+    }
+  }
   const back = date ? `/nutrition?date=${date}` : "/nutrition";
 
   async function post(url: string, body: unknown, okMsg: string) {
+    if (url === "/api/meals" && !(await confirmIfDuplicate(body as { mealSlot?: string | null; items: Array<{ foodId?: string | null; name: string }> }))) return false;
     setBusy(true);
     try {
       const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -61,10 +82,10 @@ export default function LogHub({ lang, slot: slotParam, date, initialTab }: { la
     }
   }
 
-  async function addFood(f: FoodLite, grams: number) {
+  async function addFood(f: FoodLite, grams: number, unit?: ChosenUnit | null) {
     const ok = await post(
       "/api/meals",
-      { clientRequestId: newRequestId(), date: date ?? undefined, mealSlot: slot, source: tab === "barcode" ? "BARCODE" : "MANUAL", items: [{ foodId: f.id, name: f.name, grams, unit: "g" }] },
+      { clientRequestId: newRequestId(), date: date ?? undefined, mealSlot: slot, source: tab === "barcode" ? "BARCODE" : "MANUAL", items: [{ foodId: f.id, name: f.name, grams, unit: "g", ...(unit ? { unitLabel: unit.label, unitCount: unit.count } : {}) }] },
       L(lang, `${f.name} נוסף ל${SLOT_LABEL[slot].he}`, `${f.name} added to ${SLOT_LABEL[slot].en}`)
     );
     if (ok) setFood(null);
@@ -103,6 +124,7 @@ export default function LogHub({ lang, slot: slotParam, date, initialTab }: { la
         onChange={setTab}
         options={[
           { value: "search", label: <span className="inline-flex items-center gap-1"><Search size={15} />{L(lang, "חיפוש", "Search")}</span> },
+          { value: "quick", label: <span className="inline-flex items-center gap-1"><Zap size={15} />{L(lang, "מהיר", "Quick")}</span> },
           { value: "saved", label: <span className="inline-flex items-center gap-1"><Heart size={15} />{L(lang, "שמורות", "Saved")}</span> },
           { value: "barcode", label: <span className="inline-flex items-center gap-1"><Barcode size={15} />{L(lang, "ברקוד", "Barcode")}</span> },
           { value: "voice", label: <span className="inline-flex items-center gap-1"><Mic size={15} />{L(lang, "קול", "Voice")}</span> },
@@ -129,6 +151,36 @@ export default function LogHub({ lang, slot: slotParam, date, initialTab }: { la
             }
           />
         )}
+        {tab === "quick" && (
+          <QuickAdd
+            lang={lang}
+            busy={busy}
+            onAdd={async (item, saveAsFood) => {
+              const ok = await post(
+                "/api/meals",
+                { clientRequestId: newRequestId(), date: date ?? undefined, mealSlot: slot, source: "MANUAL", items: [item] },
+                L(lang, `${item.name} נוסף ל${SLOT_LABEL[slot].he}`, `${item.name} added to ${SLOT_LABEL[slot].en}`)
+              );
+              if (ok && saveAsFood) {
+                const k = 100 / item.grams;
+                const r = await fetch("/api/foods", {
+                  method: "POST",
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({
+                    name: item.name,
+                    caloriesPer100: Math.round(item.manual.calories * k),
+                    proteinPer100: +(item.manual.protein * k).toFixed(1),
+                    carbsPer100: +(item.manual.carbs * k).toFixed(1),
+                    fatPer100: +(item.manual.fat * k).toFixed(1),
+                    servingG: item.grams,
+                  }),
+                });
+                toast(r.ok ? L(lang, "נשמר גם כמזון במאגר שלך", "Also saved as a food") : L(lang, "נרשם ביומן, אבל השמירה כמזון נכשלה (ערכים לא סבירים ל-100 גרם)", "Logged, but saving as a food failed"), r.ok ? "ok" : "error");
+              }
+              return ok;
+            }}
+          />
+        )}
         {tab === "saved" && <SavedTab lang={lang} slot={slot} date={date} post={post} />}
         {tab === "barcode" && (
           <BarcodeScanner
@@ -150,7 +202,19 @@ export default function LogHub({ lang, slot: slotParam, date, initialTab }: { la
       </div>
 
       <Sheet open={food != null} onClose={() => setFood(null)} title={food?.name} closeLabel={L(lang, "סגירה", "Close")}>
-        {food && <AmountPicker lang={lang} food={food} slot={slot} onSlot={setSlot} busy={busy} onConfirm={(g) => addFood(food, g)} confirmLabel={L(lang, "הוספה ליומן", "Add to diary")} />}
+        {food && <AmountPicker lang={lang} food={food} slot={slot} onSlot={setSlot} busy={busy} onConfirm={(g, u) => addFood(food, g, u)} confirmLabel={L(lang, "הוספה ליומן", "Add to diary")} />}
+      </Sheet>
+
+      <Sheet open={dup != null} onClose={() => { dup?.resolve(false); setDup(null); }} title={L(lang, "כבר נרשם היום", "Already logged today")} closeLabel={L(lang, "ביטול", "Cancel")}>
+        {dup && (
+          <div className="space-y-3" data-testid="duplicate-warning">
+            <p className="text-sm">{L(lang, `כבר נרשם היום ${dup.names.join(", ")}. להוסיף בכל זאת?`, `${dup.names.join(", ")} is already logged today. Add anyway?`)}</p>
+            <div className="grid grid-cols-2 gap-2">
+              <Button onClick={() => { dup.resolve(true); setDup(null); }}>{L(lang, "הוספה בכל זאת", "Add anyway")}</Button>
+              <Button variant="secondary" onClick={() => { dup.resolve(false); setDup(null); }}>{L(lang, "ביטול", "Cancel")}</Button>
+            </div>
+          </div>
+        )}
       </Sheet>
 
       <Sheet open={creating != null} onClose={() => setCreating(null)} title={L(lang, "מזון חדש", "New food")} closeLabel={L(lang, "סגירה", "Close")}>
@@ -194,15 +258,37 @@ function SavedTab({ lang, slot, date, post }: { lang: Lang; slot: Slot; date: st
         <ul className="space-y-2">
           {saved.map((m) => (
             <li key={m.id} className="flex items-center gap-3 rounded-card bg-surface p-3.5 shadow-lift">
-              <button
-                className="min-w-0 flex-1 text-start"
-                onClick={() => post(`/api/saved-meals/${m.id}`, { clientRequestId: newRequestId(), date: date ?? undefined, mealSlot: slot }, L(lang, `${m.name} נוסף`, `${m.name} added`))}
-              >
-                <div className="truncate font-semibold">{m.name}</div>
-                <div className="truncate text-xs text-muted">
-                  <span className="ltr">{m.calories} kcal · {m.protein}g</span> · {m.items.map((i) => i.food_name).join(", ")}
+              {m.kind === "recipe" && m.perServing ? (
+                <div className="min-w-0 flex-1" data-testid="recipe-row">
+                  <div className="truncate font-semibold">
+                    {m.name} <span className="text-xs font-normal text-muted">· {L(lang, "מתכון", "recipe")}</span>
+                  </div>
+                  <div className="truncate text-xs text-muted">
+                    {L(lang, "למנה", "per serving")}: <span className="ltr">{m.perServing.calories} kcal · {m.perServing.protein}g</span> · {L(lang, `${m.servings} מנות במתכון`, `${m.servings} servings`)}
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {[0.5, 1, 1.5, 2].map((k) => (
+                      <button
+                        key={k}
+                        className="h-8 rounded-pill border border-line px-3 text-xs font-medium"
+                        onClick={() => post(`/api/saved-meals/${m.id}`, { clientRequestId: newRequestId(), date: date ?? undefined, mealSlot: slot, portion: k }, L(lang, `${m.name} נוסף`, `${m.name} added`))}
+                      >
+                        {k === 0.5 ? L(lang, "חצי מנה", "½ serving") : k === 1 ? L(lang, "מנה", "1 serving") : L(lang, `${k} מנות`, `${k} servings`)}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </button>
+              ) : (
+                <button
+                  className="min-w-0 flex-1 text-start"
+                  onClick={() => post(`/api/saved-meals/${m.id}`, { clientRequestId: newRequestId(), date: date ?? undefined, mealSlot: slot }, L(lang, `${m.name} נוסף`, `${m.name} added`))}
+                >
+                  <div className="truncate font-semibold">{m.name}</div>
+                  <div className="truncate text-xs text-muted">
+                    <span className="ltr">{m.calories} kcal · {m.protein}g</span> · {m.items.map((i) => i.food_name).join(", ")}
+                  </div>
+                </button>
+              )}
               <button
                 aria-label={L(lang, "מחיקה", "Delete")}
                 onClick={async () => {

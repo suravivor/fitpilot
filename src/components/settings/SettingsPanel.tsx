@@ -1,4 +1,6 @@
 "use client";
+import { setPushWanted, syncPush, type PushReport } from "@/lib/push/client";
+import type { PushState } from "@/lib/push/state";
 import { useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { signOut } from "next-auth/react";
@@ -38,11 +40,23 @@ function Toggle({ label, desc, on, onChange }: { label: string; desc?: string; o
   );
 }
 
-function urlB64ToUint8Array(base64: string) {
-  const padding = "=".repeat((4 - (base64.length % 4)) % 4);
-  const raw = atob((base64 + padding).replace(/-/g, "+").replace(/_/g, "/"));
-  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+/** One honest sentence per real push state. "On" is said only when this device will actually receive. */
+function pushLabel(st: PushState | "loading", lang: "he" | "en"): string {
+  const t: Record<PushState | "loading", [string, string]> = {
+    loading: ["בודק את מצב ההתראות במכשיר…", "Checking this device…"],
+    on: ["התראות פעילות במכשיר הזה — המכשיר רשום בשרת ומקבל.", "On — this device is registered and receives."],
+    off: ["התראות כבויות במכשיר הזה (אין מנוי בדפדפן).", "Off for this device (no browser subscription)."],
+    denied: ["ההתראות חסומות בהגדרות הדפדפן. כדי לקבל: לאפשר התראות לאתר בהגדרות הדפדפן, ואז לחזור לכאן.", "Blocked in browser settings. Allow notifications for this site, then come back."],
+    unsupported: ["הדפדפן לא תומך בהתראות. ב-iPhone: שיתוף ← הוספה למסך הבית, ואז לפתוח משם.", "This browser can't do push. On iPhone: Share → Add to Home Screen, then open from there."],
+    not_configured: ["התראות Push לא הוגדרו בשרת. ההודעות מופיעות בתוך האפליקציה.", "Push isn't configured on the server. Messages appear inside the app."],
+    server_keys_invalid: ["מפתחות ה-Push בשרת אינם זוג תואם, ולכן אף התראה לא תגיע. צריך לתקן את ההגדרה בשרת.", "The server's push keys don't match, so nothing can be delivered. The server setting must be fixed."],
+    server_missing: ["הדפדפן מנוי, אבל השרת לא מכיר את המכשיר — לא יישלחו אליו התראות עד שירשם מחדש.", "The browser is subscribed but the server doesn't know this device — nothing is sent until it re-registers."],
+    key_mismatch: ["המנוי בדפדפן נוצר עם מפתח שרת ישן, ולכן ההתראות נדחות. צריך לרשום מחדש.", "This subscription was made with an old server key, so pushes are rejected. Re-register."],
+    failing: ["המכשיר רשום, אבל השליחות האחרונות אליו נכשלו.", "Registered, but recent sends to this device failed."],
+  };
+  return t[st][lang === "he" ? 0 : 1];
 }
+
 
 export default function SettingsPanel({
   lang,
@@ -53,6 +67,9 @@ export default function SettingsPanel({
   memory: initialMemory,
   notifications,
   pushConfigured,
+  hasPassword = true,
+  reauthProvider = null,
+  reauthDeleteOn = false,
 }: {
   lang: Lang;
   name: string;
@@ -62,6 +79,12 @@ export default function SettingsPanel({
   memory: MemoryItem[];
   notifications: Array<{ id: string; title: string; status: string; created_at: string }>;
   pushConfigured: boolean;
+  /** false for accounts opened with Google: deletion is confirmed by typing the e-mail instead. */
+  hasPassword?: boolean;
+  /** Accounts without a password confirm deletion by signing in again with this linked provider. */
+  reauthProvider?: "google" | "apple" | null;
+  /** Server switch GOOGLE_REAUTH_DELETE: while off, the Google step is a check only and nothing can be deleted. */
+  reauthDeleteOn?: boolean;
 }) {
   const router = useRouter();
   const [s, setS] = useState(settings);
@@ -69,20 +92,56 @@ export default function SettingsPanel({
   const [prefs, setPrefs] = useState(profile.dietary_prefs ?? "");
   const [allergies, setAllergies] = useState(profile.allergies ?? "");
   const [memory, setMemory] = useState(initialMemory);
-  const [pushState, setPushState] = useState<"unsupported" | "denied" | "off" | "on" | "loading">("loading");
+  // The REAL state of this device (browser subscription + server registration + valid server keys), not a toggle.
+  const [pushState, setPushState] = useState<PushState | "loading">("loading");
+  // Server view of this device: the browser alone can say "subscribed" while the server dropped it.
+  const [pushDiag, setPushDiag] = useState<{ thisDevice: "registered" | "failing" | "missing" | null; lastSuccessAt: string | null; lastNotification: { status: string; error: string | null; createdAt: string } | null } | null>(null);
+  async function applyReport(r: PushReport) {
+    setPushState(r.state);
+    setPushDiag(r.diag);
+    return r;
+  }
+  async function reRegister() {
+    try {
+      const r = await applyReport(await syncPush({ repair: true, create: true }));
+      toast(r.state === "on" ? L(lang, "המכשיר נרשם מחדש להתראות", "Device re-registered") : L(lang, "הרישום לא הושלם — ראו את ההסבר למטה", "Re-registration didn't complete — see below"), r.state === "on" ? "ok" : "error");
+    } catch {
+      toast(L(lang, "הרישום נכשל", "Re-registration failed"), "error");
+    }
+  }
   const [editTargets, setEditTargets] = useState(false);
   const [t, setT] = useState(target ?? { calories: 2000, protein: 140, carbs: 200, fat: 65 });
   const [del, setDel] = useState(false);
   const [pw, setPw] = useState("");
+  // Re-verification ticket returned by /api/oauth/{provider}/callback as #reauth=… (never sent to the server in a URL).
+  const [reauth, setReauth] = useState<string | null>(null);
+  useEffect(() => {
+    const h = new URLSearchParams(window.location.hash.slice(1)).get("reauth");
+    const err = new URLSearchParams(window.location.search).get("reauth");
+    if (h) {
+      setReauth(h);
+      setDel(true);
+      history.replaceState(null, "", window.location.pathname);
+    } else if (err === "checked_ok") {
+      setDel(true);
+      toast(L(lang, "הבדיקה עברה: Google שלח זמן התחברות תקין וטרי לחשבון המקושר. המחיקה עצמה עדיין סגורה עד שתופעל.", "Check passed: Google sent a valid, fresh sign-in time. Deletion itself is still switched off."), "ok");
+      history.replaceState(null, "", window.location.pathname);
+    } else if (err) {
+      setDel(true);
+      const msg: Record<string, string> = {
+        reauth_mismatch: L(lang, "זה לא חשבון ה-Google שמחובר לחשבון הזה.", "That's not the Google account linked to this account."),
+        reauth_stale: L(lang, "Google לא אישר התחברות מ-10 הדקות האחרונות. התנתק/י מחשבון Google בדפדפן, התחבר/י אליו שוב ונסה/י מיד.", "Google didn't confirm a sign-in in the last 10 minutes. Sign out of Google in this browser, sign in again and retry right away."),
+        reauth_no_auth_time: L(lang, "Google לא שלח את זמן ההתחברות, ולכן אי אפשר לאשר מחיקה כרגע. החשבון לא נמחק.", "Google didn't send the sign-in time, so deletion can't be confirmed right now. Nothing was deleted."),
+      };
+      toast(msg[err] ?? L(lang, "האימות לא הושלם. נסה שוב.", "Verification didn't complete. Try again."), "error");
+      history.replaceState(null, "", window.location.pathname);
+    }
+  }, [lang]);
 
   useEffect(() => {
-    (async () => {
-      if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return setPushState("unsupported");
-      if (Notification.permission === "denied") return setPushState("denied");
-      const reg = await navigator.serviceWorker.getRegistration();
-      const sub = await reg?.pushManager.getSubscription();
-      setPushState(sub ? "on" : "off");
-    })().catch(() => setPushState("unsupported"));
+    // Real state on open; repairs what it can without a prompt (lost server registration, old server key).
+    syncPush({ repair: true }).then(applyReport).catch(() => setPushState("unsupported"));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function save(patch: Record<string, unknown>, quiet = false) {
@@ -95,22 +154,14 @@ export default function SettingsPanel({
   async function enablePush() {
     setPushState("loading");
     try {
-      const keyRes = await fetch("/api/push/public-key");
-      const { publicKey } = (await keyRes.json()) as { publicKey: string | null };
-      if (!publicKey) {
-        toast(L(lang, "ההתראות עוד לא הוגדרו בשרת (מפתחות VAPID).", "Push isn't configured on the server yet (VAPID keys)."), "error");
-        return setPushState("off");
-      }
       const perm = await Notification.requestPermission();
       if (perm !== "granted") return setPushState(perm === "denied" ? "denied" : "off");
-      const reg = await navigator.serviceWorker.register("/sw.js");
-      await navigator.serviceWorker.ready;
-      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8Array(publicKey) });
-      const res = await fetch("/api/push/subscribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sub.toJSON()) });
-      if (!res.ok) throw new Error();
-      setPushState("on");
-      setS({ ...s, notifications_enabled: 1 });
-      toast(L(lang, "ההתראות הופעלו במכשיר הזה", "Notifications enabled on this device"));
+      setPushWanted(true);
+      const r = await applyReport(await syncPush({ repair: true, create: true }));
+      if (r.state === "on") {
+        setS({ ...s, notifications_enabled: 1 });
+        toast(L(lang, "ההתראות הופעלו במכשיר הזה", "Notifications enabled on this device"));
+      } else toast(L(lang, "ההרשמה לא הושלמה — ראו את ההסבר במסך", "Not completed — see the explanation on screen"), "error");
     } catch {
       toast(L(lang, "לא הצלחתי להפעיל התראות. ב-iPhone צריך קודם להוסיף את האפליקציה למסך הבית.", "Couldn't enable notifications. On iPhone, add the app to your Home Screen first."), "error");
       setPushState("off");
@@ -118,6 +169,7 @@ export default function SettingsPanel({
   }
 
   async function disablePush() {
+    setPushWanted(false);
     const reg = await navigator.serviceWorker.getRegistration();
     const sub = await reg?.pushManager.getSubscription();
     if (sub) {
@@ -178,16 +230,47 @@ export default function SettingsPanel({
         <div className="flex items-center gap-3 rounded-[14px] bg-surface-2 p-3">
           {pushState === "on" ? <Bell size={20} className="text-sage" /> : <BellOff size={20} className="text-muted" />}
           <div className="min-w-0 flex-1 text-sm">
-            {pushState === "on" ? L(lang, "התראות פעילות במכשיר הזה", "On for this device") : pushState === "denied" ? L(lang, "ההתראות חסומות בהגדרות הדפדפן", "Blocked in browser settings") : pushState === "unsupported" ? L(lang, "הדפדפן לא תומך בהתראות. ב-iPhone: שיתוף ← הוספה למסך הבית, ואז לפתוח משם.", "This browser can't do push. On iPhone: Share → Add to Home Screen, then open from there.") : L(lang, "התראות כבויות במכשיר הזה", "Off for this device")}
+            <span data-testid="push-state" data-state={pushState}>{pushLabel(pushState, lang)}</span>
           </div>
           {pushState === "off" && <Button size="sm" onClick={enablePush} disabled={!pushConfigured}>{L(lang, "הפעלה", "Enable")}</Button>}
           {pushState === "on" && <Button size="sm" variant="secondary" onClick={disablePush}>{L(lang, "כיבוי", "Disable")}</Button>}
+          {(pushState === "server_missing" || pushState === "key_mismatch" || pushState === "failing") && <Button size="sm" onClick={reRegister}>{L(lang, "תיקון", "Fix")}</Button>}
         </div>
+        {(pushState === "on" || pushState === "failing" || pushState === "server_missing") && pushDiag && (
+          <div className="mt-2 rounded-[12px] bg-surface-2 p-3 text-xs" data-testid="push-diag">
+            {pushDiag.thisDevice === "registered" ? (
+              <p>{L(lang, "המכשיר רשום בשרת לקבלת התראות.", "This device is registered on the server.")}</p>
+            ) : (
+              <>
+                <p className="font-semibold">
+                  {pushDiag.thisDevice === "failing"
+                    ? L(lang, "השליחה למכשיר הזה נכשלה כמה פעמים, והשרת הפסיק לשלוח אליו.", "Sending to this device failed repeatedly, so the server stopped.")
+                    : L(lang, "הדפדפן מסומן כמנוי, אבל המכשיר לא רשום בשרת, ולכן התראות לא נשלחות אליו.", "The browser is subscribed, but the server doesn't have this device, so nothing is sent.")}
+                </p>
+                <button onClick={reRegister} className="mt-1 font-medium text-coral-strong underline">{L(lang, "רישום המכשיר מחדש", "Re-register this device")}</button>
+              </>
+            )}
+            {pushDiag.lastSuccessAt && <p className="mt-1 text-muted">{L(lang, "התראה אחרונה שהגיעה למכשיר: ", "Last delivered: ")}<span className="ltr">{new Date(pushDiag.lastSuccessAt.replace(" ", "T") + (pushDiag.lastSuccessAt.includes("Z") ? "" : "Z")).toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" })}</span></p>}
+            {pushDiag.lastNotification?.status === "FAILED" && pushDiag.lastNotification.error && (
+              <p className="mt-1 text-muted">{L(lang, "השליחה האחרונה נכשלה: ", "Last send failed: ")}<span className="ltr">{pushDiag.lastNotification.error}</span></p>
+            )}
+          </div>
+        )}
         {pushState === "on" && (
           <button
             onClick={async () => {
               const r = await fetch("/api/push/test", { method: "POST" });
-              toast(r.ok ? L(lang, "נשלחה התראת בדיקה", "Test sent") : L(lang, "השליחה נכשלה", "Send failed"), r.ok ? "ok" : "error");
+              const d = (await r.json().catch(() => ({}))) as { sent?: number; devices?: number; errors?: string[]; error?: string };
+              const delivered = r.ok && (d.sent ?? 0) > 0;
+              const msg = delivered
+                ? L(lang, `נשלחה התראת בדיקה (${d.sent}/${d.devices} מכשירים)`, `Test sent (${d.sent}/${d.devices} devices)`)
+                : d.error === "NO_SUBSCRIPTION"
+                  ? L(lang, "אין מכשיר רשום בשרת. לחצו על 'רישום המכשיר מחדש'.", "No device registered on the server. Tap 'Re-register this device'.")
+                  : d.error === "PUSH_NOT_CONFIGURED"
+                    ? L(lang, "מפתחות Push לא מוגדרים בשרת.", "Push keys are not configured on the server.")
+                    : L(lang, `השליחה נכשלה${d.errors?.[0] ? `: ${d.errors[0]}` : ""}`, `Send failed${d.errors?.[0] ? `: ${d.errors[0]}` : ""}`);
+              toast(msg, delivered ? "ok" : "error");
+              syncPush({ repair: false }).then(applyReport).catch(() => {});
             }}
             className="mt-2 text-sm font-medium text-coral-strong"
           >
@@ -198,8 +281,36 @@ export default function SettingsPanel({
           <Toggle label={L(lang, "מאמן יוזם", "Proactive coach")} desc={L(lang, "פתיחת יום, סיכום ערב ותזכורות חכמות", "Morning brief, evening summary, smart nudges")} on={s.proactive_coaching_enabled === 1} onChange={(v) => set("proactive_coaching_enabled", v ? 1 : 0, "proactiveCoachingEnabled")} />
           <Toggle label={L(lang, "תזכורות תזונה", "Nutrition reminders")} on={s.nutrition_reminders === 1} onChange={(v) => set("nutrition_reminders", v ? 1 : 0, "nutritionReminders")} />
           <Toggle label={L(lang, "תזכורות אימון", "Workout reminders")} on={s.workout_reminders === 1} onChange={(v) => set("workout_reminders", v ? 1 : 0, "workoutReminders")} />
+          <Toggle label={L(lang, "תזכורת מים", "Water reminder")} desc={L(lang, "אחר הצהריים, רק אם התחלת לרשום מים באותו יום", "Afternoons, only if you started logging water that day")} on={(s as { water_reminders?: number }).water_reminders !== 0} onChange={(v) => set("water_reminders" as never, (v ? 1 : 0) as never, "waterReminders")} />
+          <Toggle label={L(lang, "תזכורת שקילה", "Weigh-in reminder")} desc={L(lang, "בבוקר, לכל היותר פעם בשבוע", "Mornings, at most weekly")} on={(s as { weigh_reminders?: number }).weigh_reminders !== 0} onChange={(v) => set("weigh_reminders" as never, (v ? 1 : 0) as never, "weighReminders")} />
           <Toggle label={L(lang, "בדיקה שבועית ושקילה", "Weekly check-in & weigh-in")} on={s.checkin_reminders === 1} onChange={(v) => set("checkin_reminders", v ? 1 : 0, "checkinReminders")} />
         </div>
+        <label className="mt-3 block text-sm">
+          <span className="mb-1 block text-xs text-muted">{L(lang, "יום הבדיקה השבועית (מדידות, שאלות קצרות וסיכום)", "Weekly check-in day (measurements, short questions, summary)")}</span>
+          <select
+            value={s.checkin_day ?? 0}
+            onChange={(e) => set("checkin_day", Number(e.target.value), "checkinDay")}
+            className="h-11 w-full rounded-[12px] border border-line bg-paper px-3"
+            data-testid="checkin-day"
+          >
+            {(lang === "he" ? ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"] : ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]).map((d, i) => (
+              <option key={i} value={i}>
+                {lang === "he" ? `יום ${d}` : d}
+                {i === 0 ? L(lang, " (ברירת מחדל)", " (default)") : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="mt-3 block text-sm">
+          <span className="mb-1 block text-xs text-muted">{L(lang, "שעת הבדיקה השבועית (ריק = שעה אחרי פתיחת היום)", "Weekly check-in time (empty = an hour after the morning brief)")}</span>
+          <input
+            type="time"
+            value={(s as { checkin_time?: string | null }).checkin_time ?? ""}
+            onChange={(e) => set("checkin_time" as never, (e.target.value || null) as never, "checkinTime")}
+            className="ltr h-11 w-full rounded-[12px] border border-line bg-paper px-3"
+            data-testid="checkin-time"
+          />
+        </label>
         <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
           {([
             ["morning_time", "morningTime", L(lang, "פתיחת יום", "Morning brief"), "08:00"],
@@ -239,7 +350,20 @@ export default function SettingsPanel({
           <ul className="divide-y divide-line">
             {memory.map((m) => (
               <li key={m.id} className="flex items-start gap-2 py-2.5 text-sm">
-                <span className="min-w-0 flex-1">{m.content}</span>
+                <span className="min-w-0 flex-1">
+                  {m.content}
+                  {m.source === "assistant" && (
+                    <span className="mt-0.5 block text-xs text-muted">
+                      {m.approval === "auto_policy"
+                        ? L(lang, "מהעוזרת · נשמר אוטומטית (לא אישרת ידנית)", "From your assistant · saved automatically (not approved by you)")
+                        : m.approval === "user"
+                          ? L(lang, "מהעוזרת · אישרת", "From your assistant · you approved")
+                          : L(lang, "מהעוזרת", "From your assistant")}
+                      {m.starts_at && m.starts_at > new Date().toISOString() ? L(lang, ` · מתחיל ${m.starts_at.slice(0, 10)}`, ` · starts ${m.starts_at.slice(0, 10)}`) : ""}
+                      {m.expires_at ? L(lang, ` · בתוקף עד ${m.expires_at.slice(0, 10)}`, ` · until ${m.expires_at.slice(0, 10)}`) : ""}
+                    </span>
+                  )}
+                </span>
                 <button
                   aria-label={L(lang, "שכח", "Forget")}
                   onClick={async () => {
@@ -324,22 +448,63 @@ export default function SettingsPanel({
 
       <Sheet open={del} onClose={() => setDel(false)} title={L(lang, "מחיקת חשבון", "Delete account")} closeLabel={L(lang, "סגירה", "Close")}>
         <p className="text-sm leading-relaxed">{L(lang, "כל הנתונים יימחקו לצמיתות: ארוחות, תמונות, אימונים, שקילות והשיחות עם המאמן. אי אפשר לשחזר.", "Everything is permanently deleted: meals, photos, workouts, weigh-ins and coach chats. This can't be undone.")}</p>
-        <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder={L(lang, "הסיסמה שלך לאישור", "Your password to confirm")} className="mt-4 h-12 w-full rounded-[14px] border border-line bg-paper px-3" />
-        <Button
-          variant="danger"
-          size="lg"
-          className="mt-4 w-full"
-          disabled={!pw}
-          onClick={async () => {
-            const r = await fetch("/api/account", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: pw, confirm: "DELETE" }) });
-            if (r.status === 403) return toast(L(lang, "סיסמה שגויה", "Wrong password"), "error");
-            if (r.status === 429) return toast(L(lang, "יותר מדי ניסיונות. נסה שוב בעוד 15 דקות.", "Too many attempts. Try again in 15 minutes."), "error");
-            if (!r.ok) return toast(L(lang, "המחיקה נכשלה", "Delete failed"), "error");
-            await signOut({ callbackUrl: "/signup" });
-          }}
-        >
-          {L(lang, "מחיקה לצמיתות", "Delete permanently")}
-        </Button>
+        {hasPassword ? (
+          <>
+            <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder={L(lang, "הסיסמה שלך לאישור", "Your password to confirm")} className="mt-4 h-12 w-full rounded-[14px] border border-line bg-paper px-3" />
+            <Button
+              variant="danger"
+              size="lg"
+              className="mt-4 w-full"
+              disabled={!pw}
+              onClick={async () => {
+                const r = await fetch("/api/account", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: pw, confirm: "DELETE" }) });
+                if (r.status === 403) return toast(L(lang, "סיסמה שגויה", "Wrong password"), "error");
+                if (r.status === 429) return toast(L(lang, "יותר מדי ניסיונות. נסה שוב בעוד 15 דקות.", "Too many attempts. Try again in 15 minutes."), "error");
+                if (!r.ok) return toast(L(lang, "המחיקה נכשלה", "Delete failed"), "error");
+                await signOut({ callbackUrl: "/signup" });
+              }}
+            >
+              {L(lang, "מחיקה לצמיתות", "Delete permanently")}
+            </Button>
+          </>
+        ) : reauth ? (
+          <>
+            <p className="mt-4 rounded-[12px] bg-sage-soft p-3 text-sm font-semibold text-sage" data-testid="reauth-ok">{L(lang, "אומת מחדש מול Google ✓", "Verified again with Google ✓")}</p>
+            <Button
+              variant="danger"
+              size="lg"
+              className="mt-4 w-full"
+              onClick={async () => {
+                const r = await fetch("/api/account", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ reauth, confirm: "DELETE" }) });
+                if (r.status === 403) {
+                  setReauth(null);
+                  return toast(L(lang, "האימות פג תוקף. אמת שוב עם Google.", "Verification expired. Verify with Google again."), "error");
+                }
+                if (r.status === 429) return toast(L(lang, "יותר מדי ניסיונות. נסה שוב בעוד 15 דקות.", "Too many attempts. Try again in 15 minutes."), "error");
+                if (!r.ok) return toast(L(lang, "המחיקה נכשלה", "Delete failed"), "error");
+                await signOut({ callbackUrl: "/signup" });
+              }}
+            >
+              {L(lang, "מחיקה לצמיתות", "Delete permanently")}
+            </Button>
+          </>
+        ) : reauthProvider && !reauthDeleteOn ? (
+          <>
+            <p className="mt-4 rounded-[12px] bg-surface-2 p-3 text-sm" data-testid="delete-unavailable">{L(lang, "מחיקה של חשבון שנפתח עם Google עדיין לא זמינה: היא תיפתח אחרי שאימות מחדש מול Google יאושר. בינתיים אפשר לפנות לתמיכה. החשבון והנתונים לא השתנו.", "Deleting an account opened with Google isn't available yet; it opens once re-verification with Google is confirmed. Meanwhile, contact support. Nothing was changed.")}</p>
+            <a href={`/api/oauth/google/start?mode=reauth`} data-testid="reauth-check" className="mt-3 flex h-11 w-full items-center justify-center rounded-[14px] border border-line bg-paper text-sm font-semibold">
+              {L(lang, "בדיקת אימות מול Google (לא מוחקת)", "Check verification with Google (deletes nothing)")}
+            </a>
+          </>
+        ) : reauthProvider ? (
+          <>
+            <p className="mt-4 text-sm text-muted">{L(lang, "לחשבון שלך אין סיסמה. כדי לאשר שזה באמת את/ה, Google צריך לאשר שהתחברת לחשבון ה-Google המקושר ב-10 הדקות האחרונות. אם לא התחברת לאחרונה: התנתק/י מ-Google בדפדפן הזה, התחבר/י שוב, ואז לחץ/י כאן.", "Your account has no password. Google must confirm you signed in to the linked Google account in the last 10 minutes. If you haven't: sign out of Google in this browser, sign in again, then tap here.")}</p>
+            <a href={`/api/oauth/${reauthProvider}/start?mode=reauth`} data-testid="reauth-start" className="mt-4 flex h-12 w-full items-center justify-center rounded-[14px] border border-line bg-paper font-semibold">
+              {reauthProvider === "google" ? L(lang, "אימות מחדש עם Google", "Verify again with Google") : L(lang, "אימות מחדש עם Apple", "Verify again with Apple")}
+            </a>
+          </>
+        ) : (
+          <p className="mt-4 text-sm text-muted">{L(lang, "לא נמצאה דרך לאמת את החשבון. פנה/י לתמיכה.", "No way to verify this account. Contact support.")}</p>
+        )}
       </Sheet>
     </div>
   );

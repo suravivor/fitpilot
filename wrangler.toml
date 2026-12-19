@@ -3,7 +3,9 @@ compatibility_date = "2024-09-25"
 compatibility_flags = ["nodejs_compat"]
 pages_build_output_dir = ".vercel/output/static"
 
-# D1 database binding - isolated Preview database
+# D1 database binding.
+# ⚠️ PRODUCTION DATABASE. The name "fitpilot_db_preview" is historical: this is NOT an
+# isolated preview. Never run experiments or untested migrations against it.
 [[d1_databases]]
 binding = "DB"
 database_name = "fitpilot_db_preview"
@@ -26,4 +28,21 @@ binding = "AI"
 # CRON_SECRET) are set with `wrangler pages secret put` — see DEPLOY.md.
 [vars]
 AUTH_TRUST_HOST = "true"
-VAPID_SUBJECT = "mailto:fitpilot@example.com"
+VAPID_SUBJECT = "https://fitpilot.pages.dev"
+
+# ── Preview (free-compat and every non-production branch) ──────────────────────────────────────────────
+# SAFETY: since 2026-12-02 the top-level database above (fitpilot_db_preview, 8bb17311…) IS Production.
+# A Preview must never bind it. Bindings are NOT inherited by environments, so every one is redeclared here.
+# The database id below is a deliberate placeholder: a Preview deploy fails until Raviv creates an isolated
+# D1 database (e.g. `wrangler d1 create fitpilot_db_isolated_preview`) and puts its id here.
+[[env.preview.d1_databases]]
+binding = "DB"
+database_name = "fitpilot_db_isolated_preview"
+database_id = "REPLACE-WITH-ISOLATED-PREVIEW-D1-ID"
+
+[env.preview.ai]
+binding = "AI"
+
+[env.preview.vars]
+AUTH_TRUST_HOST = "true"
+VAPID_SUBJECT = "https://fitpilot.pages.dev"

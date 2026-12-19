@@ -117,6 +117,20 @@ export function hebrewDayPart(minutes: number): "morning" | "noon" | "afternoon"
   return "night";
 }
 
+/** The UTC instant of local midnight at the start of `dateStr` in `tz` (DST-correct). */
+export function localMidnightUtc(dateStr: string, tz: string): Date {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const guess = Date.UTC(y, m - 1, d);
+  // Offset = wall clock in tz minus UTC; apply twice so a DST edge settles.
+  let t = guess;
+  for (let i = 0; i < 2; i++) {
+    const p = parts(new Date(t), tz);
+    const wall = Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour === "24" ? "0" : p.hour), Number(p.minute), Number(p.second));
+    t = guess - (wall - t);
+  }
+  return new Date(t);
+}
+
 /** SQLite `datetime('now')` format, for comparing against default timestamps. */
 export function sqlTime(d: Date): string {
   return d.toISOString().slice(0, 19).replace("T", " ");

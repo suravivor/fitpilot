@@ -1,7 +1,7 @@
 import { getAi, getDb, getPhotos } from "@/lib/cf";
 import { fail, json, withViewer } from "@/lib/api";
 import { countRecentPhotos, createPhoto, saveAnalysis } from "@/lib/repo/photos";
-import { getCorrections, loadCandidateFoods } from "@/lib/repo/foods";
+import { getCorrections, matchCandidates } from "@/lib/repo/foods";
 import { analyze, detectFromPhoto } from "@/lib/food/analyze";
 
 export const runtime = "edge";
@@ -42,7 +42,7 @@ export const POST = withViewer(async ({ viewer, req }) => {
   }
 
   const [foods, corrections] = await Promise.all([
-    loadCandidateFoods(db, viewer.userId),
+    matchCandidates(db, viewer.userId, detection.parsed.items.flatMap((i) => [i.name_he, i.name_en ?? ""])),
     getCorrections(db, viewer.userId, detection.parsed.items.flatMap((i) => [i.name_he, i.name_en ?? ""])),
   ]);
   const analysis = analyze(detection.parsed.items, foods, corrections, viewer.locale);

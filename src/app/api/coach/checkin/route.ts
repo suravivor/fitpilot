@@ -4,7 +4,8 @@ import { json, readJson, withViewer } from "@/lib/api";
 import { buildSnapshot } from "@/lib/coach/snapshot";
 import { analyzeWeek } from "@/lib/coach/adaptive";
 import { addMemory, addMessage, setCommitment } from "@/lib/repo/coach";
-import { getLatestInsight, saveCheckIn, saveInsight, type SetNutritionTargetsAction } from "@/lib/db";
+import { getLatestInsight, listWeightEntries, saveCheckIn, saveInsight, type SetNutritionTargetsAction } from "@/lib/db";
+import { loadLifeCoach } from "@/lib/coach/engine";
 import { weekStart } from "@/lib/time";
 import type { Viewer } from "@/lib/viewer";
 
@@ -24,9 +25,23 @@ export const GET = withViewer(async ({ viewer }) => {
     .prepare(`SELECT * FROM check_ins WHERE user_id = ? AND week_start_date = ? ORDER BY created_at DESC LIMIT 1`)
     .bind(viewer.userId, weekStart(s.today))
     .first();
+  // Life Coach: what to ask for now, plus the previous readings for comparison.
+  const [lifeCoach, weights, waist] = await Promise.all([
+    loadLifeCoach(db, s),
+    listWeightEntries(db, viewer.userId, 2),
+    db
+      .prepare(`SELECT value_cm, substr(measured_at, 1, 10) AS date FROM body_measurements WHERE user_id = ? AND measurement_type = 'waist' ORDER BY measured_at DESC, created_at DESC LIMIT 2`)
+      .bind(viewer.userId)
+      .all<{ value_cm: number; date: string }>(),
+  ]);
+  const w = weights.map((e) => ({ value: e.value_kg, date: e.measured_at.slice(0, 10) }));
+  const c = (waist.results ?? []).map((r) => ({ value: r.value_cm, date: r.date }));
   return json({
     analysis,
-    checkin: existing ?? null,
+    // Done = a check-in exists in the current weekly cycle (the user's own day), else this calendar week.
+    checkin: lifeCoach ? (lifeCoach.weekly.done ? existing ?? { doneThisCycle: true } : null) : existing ?? null,
+    lifeCoach,
+    measurements: { weight: { last: w[0] ?? null, previous: w[1] ?? null }, waist: { last: c[0] ?? null, previous: c[1] ?? null } },
     pending: pending && pending.approval_state === "PENDING" ? { id: pending.id, body: pending.body, action: pending.action_json ? JSON.parse(pending.action_json) : null } : null,
   });
 });
@@ -36,6 +51,7 @@ const schema = z.object({
   sleep: z.number().int().min(1).max(5).nullable().optional(),
   stress: z.number().int().min(1).max(5).nullable().optional(),
   hunger: z.number().int().min(1).max(5).nullable().optional(),
+  readiness: z.number().int().min(1).max(5).nullable().optional(),
   adherence: z.number().int().min(0).max(100).nullable().optional(),
   note: z.string().max(600).nullable().optional(),
   workoutsNextWeek: z.number().int().min(0).max(7).nullable().optional(),
@@ -54,6 +70,7 @@ export const POST = withViewer(async ({ viewer, req }) => {
     trainingCompletionPct: s.trainingDaysPerWeek ? Math.round((s.workoutsThisWeek / s.trainingDaysPerWeek) * 100) : null,
     nutritionAdherencePct: b.adherence ?? null,
     freeTextFeedback: b.note ?? null,
+    readinessLevel: b.readiness ?? null,
   });
   if (b.workoutsNextWeek != null) {
     await setCommitment(db, viewer.userId, "workouts_per_week", b.workoutsNextWeek || null);
@@ -94,7 +111,8 @@ export const POST = withViewer(async ({ viewer, req }) => {
   await addMessage(db, viewer.userId, {
     role: "coach",
     kind: "weekly",
-    dedupeKey: `checkin-summary:${wk}`,
+    // One summary per weekly cycle (the user's own check-in day).
+    dedupeKey: `checkin-summary:${(await loadLifeCoach(db, s))?.weekly.eventDate ?? wk}`,
     body: [
       viewer.locale === "he" ? "סיכום הבדיקה השבועית" : "Weekly check-in summary",
       ...analysis.summary,
