@@ -8,6 +8,7 @@ import { getDb, getVar } from "./cf";
 import { hashPasswordWith, verifyPasswordWith, type VerifyResult } from "./password";
 import { clearFailures, clientIp, isLimited, loginLimits, recordFailure } from "./ratelimit";
 import { getUserByEmail } from "./db";
+import { consumeTicket } from "./oauth/flow";
 
 declare module "next-auth" {
   interface Session {
@@ -57,6 +58,21 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
           name: user.display_name ?? undefined,
           locale: user.locale,
         };
+      },
+    }),
+    // Sign in with Google/Apple: the OAuth callback already verified a LINKED identity and issued a
+    // one-time ticket (hash stored, 2 minutes). Here the ticket becomes the normal session.
+    Credentials({
+      id: "oauth-ticket",
+      credentials: { ticket: { label: "Ticket", type: "text" } },
+      authorize: async (credentials) => {
+        const ticket = credentials?.ticket as string | undefined;
+        if (!ticket) return null;
+        const db = getDb();
+        const userId = await consumeTicket(db, ticket);
+        if (!userId) return null;
+        const user = await db.prepare(`SELECT id, email, display_name, locale FROM users WHERE id = ?`).bind(userId).first<{ id: string; email: string; display_name: string | null; locale: string }>();
+        return user ? { id: user.id, email: user.email, name: user.display_name ?? undefined, locale: user.locale } : null;
       },
     }),
   ],

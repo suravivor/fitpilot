@@ -1,3 +1,5 @@
+import { applyDayOverride, getDayOverride } from "@/lib/repo/day-target";
+import DayTargetControl from "@/components/food/DayTargetControl";
 import Link from "next/link";
 import { ChevronLeft, ChevronRight, Copy, Plus } from "lucide-react";
 import { requirePageViewer } from "@/lib/viewer";
@@ -6,7 +8,7 @@ import { getActiveNutritionTarget, getOrCreateSettings } from "@/lib/db";
 import { getDiary, totalsOf, type DiaryMeal } from "@/lib/repo/meals";
 import { getFoodsByIds } from "@/lib/repo/foods";
 import { getHabits, unreadCount } from "@/lib/repo/coach";
-import { COMBO_FOOD_IDS, suggestMeals } from "@/lib/coach/suggest";
+import { COMBO_FOOD_IDS, nextMealTarget, suggestMeals } from "@/lib/coach/suggest";
 import { addDays, isValidDateStr, localMinutes, todayLocal } from "@/lib/time";
 import { defaultSlotFor } from "@/lib/repo/meals";
 import { L, fmtDate } from "@/lib/i18n-inline";
@@ -21,7 +23,7 @@ export const runtime = "edge";
 
 const SLOTS: Slot[] = ["breakfast", "lunch", "dinner", "snack"];
 
-export default async function NutritionPage({ searchParams }: { searchParams: { date?: string } }) {
+export default async function NutritionPage({ searchParams }: { searchParams: { date?: string; only?: string } }) {
   const viewer = await requirePageViewer();
   const lang = viewer.locale;
   const db = getDb();
@@ -29,14 +31,19 @@ export default async function NutritionPage({ searchParams }: { searchParams: { 
   const date = isValidDateStr(searchParams.date) && searchParams.date <= today ? searchParams.date : today;
   const isToday = date === today;
 
-  const [meals, target, habits, settings, unread] = await Promise.all([
+  const [meals, baseTarget, dayOverride, habits, settings, unread] = await Promise.all([
     getDiary(db, viewer.userId, date),
     getActiveNutritionTarget(db, viewer.userId),
+    getDayOverride(db, viewer.userId, date),
     getHabits(db, viewer.userId, date, date),
     getOrCreateSettings(db, viewer.userId),
     unreadCount(db, viewer.userId),
   ]);
+  const target = applyDayOverride(baseTarget, dayOverride);
   const totals = totalsOf(meals);
+  // Task 2.5: photo estimates stay IN the totals; they're identified and can be filtered in the list.
+  const photoKcal = Math.round(meals.filter((m) => m.source === "PHOTO_AI").reduce((a, m) => a + m.items.reduce((b, i) => b + i.calories_kcal, 0), 0));
+  const onlyPhoto = searchParams.only === "photo";
   const bySlot = new Map<Slot, DiaryMeal[]>(SLOTS.map((s) => [s, []]));
   for (const m of meals) bySlot.get((m.meal_slot as Slot) ?? "snack")!.push(m);
 
@@ -49,7 +56,9 @@ export default async function NutritionPage({ searchParams }: { searchParams: { 
       defaultSlotFor(localMinutes(new Date(), viewer.tz)),
       viewer.profile.dietary_prefs,
       viewer.profile.allergies,
-      lang
+      lang,
+      2,
+      nextMealTarget(target.calories_kcal - totals.calories, localMinutes(new Date(), viewer.tz))
     );
   }
 
@@ -105,7 +114,16 @@ export default async function NutritionPage({ searchParams }: { searchParams: { 
             </p>
           </div>
         )}
-        <div className="grid grid-cols-3 gap-2 border-t border-line pt-3">
+        {isToday && baseTarget && <DayTargetControl lang={lang} base={baseTarget.calories_kcal} current={dayOverride?.calories_kcal ?? null} />}
+        {photoKcal > 0 && (
+          <p className="mt-2 text-xs text-muted" data-testid="photo-estimate-summary">
+            {L(lang, `כולל ${photoKcal} קלוריות מהערכת תמונה.`, `Includes ${photoKcal} kcal from photo estimates.`)}{" "}
+            <Link href={onlyPhoto ? `/nutrition?date=${date}` : `/nutrition?date=${date}&only=photo`} className="font-medium text-coral-strong underline">
+              {onlyPhoto ? L(lang, "הצגת כל הארוחות", "Show all meals") : L(lang, "הצגת הערכות התמונה בלבד", "Show photo estimates only")}
+            </Link>
+          </p>
+        )}
+        <div className="mt-3 grid grid-cols-3 gap-2 border-t border-line pt-3">
           {macro(L(lang, "חלבון", "Protein"), totals.protein, target?.protein_g, "text-protein")}
           {macro(L(lang, "פחמימות", "Carbs"), totals.carbs, target?.carbs_g, "text-carbs")}
           {macro(L(lang, "שומן", "Fat"), totals.fat, target?.fat_g, "text-fat")}
@@ -113,7 +131,7 @@ export default async function NutritionPage({ searchParams }: { searchParams: { 
       </section>
 
       {SLOTS.map((slot) => {
-        const list = bySlot.get(slot)!;
+        const list = bySlot.get(slot)!.filter((m) => !onlyPhoto || m.source === "PHOTO_AI");
         const kcal = Math.round(list.reduce((a, m) => a + m.items.reduce((b, i) => b + i.calories_kcal, 0), 0));
         return (
           <section key={slot} className="mt-6" aria-label={SLOT_LABEL[slot][lang]}>
@@ -154,7 +172,7 @@ export default async function NutritionPage({ searchParams }: { searchParams: { 
             <Pilot size={30} />
             <h2 className="font-bold">{L(lang, `נותרו ${target!.calories_kcal - totals.calories} קלוריות ו-${Math.max(0, target!.protein_g - totals.protein)} גרם חלבון`, `${target!.calories_kcal - totals.calories} kcal and ${Math.max(0, target!.protein_g - totals.protein)} g protein left`)}</h2>
           </div>
-          <p className="mb-3 text-sm text-ink/75">{L(lang, "שתי אפשרויות שמתאימות ליעד שלך:", "Two options that fit your target:")}</p>
+          <p className="mb-3 text-sm text-ink/75">{L(lang, `שתי הצעות לארוחה הבאה בלבד (כ-${nextMealTarget(target!.calories_kcal - totals.calories, localMinutes(new Date(), viewer.tz))} קלוריות), לא תפריט ליום:`, "Two ideas for your next meal only, not a full-day menu:")}</p>
           <ul className="space-y-2">
             {suggestions.map((s) => (
               <li key={s.key} className="rounded-[14px] bg-surface p-3">

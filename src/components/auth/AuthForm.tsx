@@ -5,8 +5,10 @@ import { useRouter } from "next/navigation";
 import { signIn } from "next-auth/react";
 import { Pilot } from "../ui/Pilot";
 import { Button } from "../ui/Button";
+import { PASSWORD_MIN_CHARS, passwordProblem, signupErrorMessage } from "@/lib/password-policy";
+import { safeNext } from "@/lib/safe-next";
 
-export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
+export default function AuthForm({ mode, next, top }: { mode: "login" | "signup"; next?: string; top?: React.ReactNode }) {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -17,13 +19,20 @@ export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    if (signup) {
+      // Same policy as the server (src/lib/password-policy.ts).
+      const problem = passwordProblem(password);
+      if (problem) return setError(signupErrorMessage(400, problem));
+    }
     setLoading(true);
     try {
       if (signup) {
         const res = await fetch("/api/signup", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, password }) });
         if (!res.ok) {
+          // A 5xx / Cloudflare error page is not JSON: report a server fault, never a length problem.
           const data = (await res.json().catch(() => ({}))) as { error?: string };
-          setError(data.error === "EMAIL_TAKEN" ? "כבר קיים חשבון עם המייל הזה. אפשר להתחבר." : "ההרשמה לא הצליחה. בדוק את הפרטים (סיסמה של 8 תווים לפחות).");
+          if (res.status >= 500) console.error("[signup] server error", res.status, data.error ?? "(no JSON body)");
+          setError(signupErrorMessage(res.status, data.error));
           return;
         }
       }
@@ -33,7 +42,7 @@ export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
         setError("המייל או הסיסמה לא נכונים. אחרי כמה ניסיונות שגויים, ההתחברות נחסמת ל־15 דקות.");
         return;
       }
-      router.push(signup ? "/onboarding" : "/");
+      router.push(signup ? "/onboarding" : safeNext(next));
       router.refresh();
     } catch {
       setError("אין חיבור כרגע. נסה שוב.");
@@ -50,14 +59,16 @@ export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
         <p className="mt-1 text-muted">{signup ? "מאמן אישי בכיס: תזונה, אימונים ומישהו שמחזיק איתך את הקו." : "טוב לראות אותך שוב."}</p>
       </div>
       <form onSubmit={submit} className="space-y-4 rounded-hero bg-surface p-6 shadow-lift">
+        {top}
         <label className="block">
           <span className="mb-1.5 block text-sm font-medium">אימייל</span>
           <input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} className="h-12 w-full rounded-[14px] border border-line bg-paper px-3 ltr" />
         </label>
         <label className="block">
           <span className="mb-1.5 block text-sm font-medium">סיסמה</span>
-          <input type="password" required minLength={signup ? 8 : undefined} autoComplete={signup ? "new-password" : "current-password"} value={password} onChange={(e) => setPassword(e.target.value)} className="h-12 w-full rounded-[14px] border border-line bg-paper px-3 ltr" />
-          {signup && <span className="mt-1 block text-xs text-muted">לפחות 8 תווים</span>}
+          <input type="password" required minLength={signup ? PASSWORD_MIN_CHARS : undefined} autoComplete={signup ? "new-password" : "current-password"} value={password} onChange={(e) => setPassword(e.target.value)} className="h-12 w-full rounded-[14px] border border-line bg-paper px-3 ltr" />
+          {/* One string (not three text nodes) so the spaces survive any rendering or text extraction. */}
+          {signup && <span data-testid="password-hint" className="mt-1 block text-xs text-muted">{`לפחות ${PASSWORD_MIN_CHARS} תווים`}</span>}
         </label>
         {error && <p role="alert" className="text-sm text-bad">{error}</p>}
         <Button type="submit" size="lg" className="w-full" disabled={loading}>

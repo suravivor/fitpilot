@@ -158,11 +158,20 @@ export function muscleRecovery(m: MuscleLoad, soreness: number | null, sleepHour
   return "fatigued";
 }
 
-export function overallReadiness(statuses: RecoveryStatus[], consecutiveDays: number, energy: number | null): number {
+/** Sleep's effect on readiness (points). Only when the user reported it; no report = no effect. */
+export function sleepAdjustment(sleepHours: number | null | undefined): number {
+  if (sleepHours == null) return 0;
+  if (sleepHours < 6) return -10;
+  if (sleepHours < 7) return -4;
+  return 0;
+}
+
+export function overallReadiness(statuses: RecoveryStatus[], consecutiveDays: number, energy: number | null, sleepHours: number | null = null): number {
   // 0-100 score, explained in the UI as an estimate.
-  if (statuses.length === 0 && consecutiveDays === 0) return energy != null ? 60 + energy * 6 : 85;
+  if (statuses.length === 0 && consecutiveDays === 0) return Math.max(10, Math.min(100, (energy != null ? 60 + energy * 6 : 85) + sleepAdjustment(sleepHours)));
   const penalty = statuses.reduce((a, s) => a + (s === "fatigued" ? 12 : s === "recovering" ? 5 : 0), 0);
   let score = 95 - penalty - Math.max(0, consecutiveDays - 2) * 8;
   if (energy != null) score += (energy - 3) * 5;
+  score += sleepAdjustment(sleepHours);
   return Math.max(10, Math.min(100, Math.round(score)));
 }

@@ -8,6 +8,10 @@ import { L } from "@/lib/i18n-inline";
 import AppShell from "@/components/AppShell";
 import { Pilot } from "@/components/ui/Pilot";
 import ChatThread from "@/components/coach/ChatThread";
+import { assistantTimeline } from "@/lib/connect/timeline";
+import { buildSnapshot } from "@/lib/coach/snapshot";
+import { learningState, learningSummary, patterns } from "@/lib/coach/learning";
+import LearningCard from "@/components/coach/LearningCard";
 
 export const runtime = "edge";
 
@@ -15,8 +19,11 @@ export default async function CoachPage() {
   const viewer = await requirePageViewer();
   const lang = viewer.locale;
   const db = getDb();
-  const [messages, pending] = await Promise.all([listMessages(db, viewer.userId, 60), getLatestInsight(db, viewer.userId, "weekly_checkin")]);
+  const [messages, pending, assistant] = await Promise.all([listMessages(db, viewer.userId, 60), getLatestInsight(db, viewer.userId, "weekly_checkin"), assistantTimeline(db, viewer.userId)]);
   await markAllRead(db, viewer.userId);
+  // Learning coach: what the data says this user follows, skips or struggles with (fails soft to nothing).
+  const snap = await buildSnapshot(db, { userId: viewer.userId, locale: lang, tz: viewer.tz, name: viewer.displayName, profile: viewer.profile });
+  const learned = learningSummary(await learningState(db, viewer.userId, snap.today), await patterns(db, snap));
   const hasPending = pending?.approval_state === "PENDING";
 
   return (
@@ -38,7 +45,9 @@ export default async function CoachPage() {
         <ChevronLeft size={18} className="text-muted ltr:rotate-180" />
       </Link>
 
-      <ChatThread lang={lang} initial={messages} />
+      <LearningCard summary={learned} />
+
+      <ChatThread lang={lang} initial={messages} assistant={assistant} />
     </AppShell>
   );
 }

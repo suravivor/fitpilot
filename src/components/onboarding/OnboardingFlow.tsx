@@ -20,24 +20,52 @@ interface Plan {
 
 const STEPS = 8;
 
-function Option({ on, onClick, title, body }: { on: boolean; onClick: () => void; title: string; body?: string }) {
+function Option({ on, onClick, title, body, isDefault, lang }: { on: boolean; onClick: () => void; title: string; body?: string; isDefault?: boolean; lang?: Lang }) {
   return (
     <button type="button" onClick={onClick} aria-pressed={on} className={`flex w-full items-center gap-3 rounded-card p-4 text-start transition ${on ? "bg-ink text-paper" : "bg-surface shadow-lift"}`}>
       <span className="min-w-0 flex-1">
         <span className="block font-semibold">{title}</span>
         {body && <span className={`mt-0.5 block text-sm ${on ? "text-paper/75" : "text-muted"}`}>{body}</span>}
+        {on && isDefault && lang && <span data-testid="default-hint" className="mt-1 block text-xs text-paper/80">{L(lang, "נבחר מראש כברירת מחדל — אפשר לשנות", "Pre-selected as a default — change it if needed")}</span>}
       </span>
       {on && <Check size={20} />}
     </button>
   );
 }
 
-export default function OnboardingFlow({ lang, initialName }: { lang: Lang; initialName: string }) {
+/** Every field says whether it is required or optional. */
+function Tag({ kind, lang }: { kind: "required" | "optional"; lang: Lang }) {
+  return (
+    <span data-testid={`tag-${kind}`} className={`ms-2 rounded-pill px-2 py-0.5 align-middle text-[11px] font-semibold ${kind === "required" ? "bg-coral-soft text-coral-strong" : "bg-surface-2 text-muted"}`}>
+      {kind === "required" ? L(lang, "חובה", "Required") : L(lang, "לא חובה", "Optional")}
+    </span>
+  );
+}
+
+/** A value the user has not set yet is shown as what it is: a starting point, not their data. */
+function DefaultNote({ show, lang }: { show: boolean; lang: Lang }) {
+  if (!show) return null;
+  return <p data-testid="default-hint" className="mt-1 text-xs text-muted">{L(lang, "ערך התחלתי לדוגמה — עדכן/י לנתון שלך", "A starting value — set it to yours")}</p>;
+}
+
+export default function OnboardingFlow({
+  lang,
+  initialName,
+  initial,
+}: {
+  lang: Lang;
+  initialName: string;
+  /** Optional starting state (previews and tests): opening step, goal, and a calculated plan for the last step. */
+  initial?: { step?: number; goal?: Goal; plan?: Plan };
+}) {
   const router = useRouter();
-  const [step, setStep] = useState(0);
+  const [step, setStep] = useState(initial?.step ?? 0);
+  // Which pre-filled values the user has actually set; untouched ones are labelled as defaults.
+  const [touched, setTouched] = useState<Set<string>>(new Set());
+  const touch = (k: string) => setTouched((t) => (t.has(k) ? t : new Set(t).add(k)));
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState(initialName);
-  const [goal, setGoal] = useState<Goal | null>(null);
+  const [goal, setGoal] = useState<Goal | null>(initial?.goal ?? null);
   const [age, setAge] = useState(30);
   const [height, setHeight] = useState(170);
   const [weight, setWeight] = useState(75);
@@ -49,8 +77,10 @@ export default function OnboardingFlow({ lang, initialName }: { lang: Lang; init
   const [equipment, setEquipment] = useState<"gym" | "home" | "bodyweight">("gym");
   const [prefs, setPrefs] = useState("");
   const [allergies, setAllergies] = useState("");
-  const [plan, setPlan] = useState<Plan | null>(null);
-  const [edit, setEdit] = useState<{ calories: number; protein: number; carbs: number; fat: number } | null>(null);
+  const [plan, setPlan] = useState<Plan | null>(initial?.plan ?? null);
+  const [edit, setEdit] = useState<{ calories: number; protein: number; carbs: number; fat: number } | null>(
+    initial?.plan ? { calories: initial.plan.calories, protein: initial.plan.protein, carbs: initial.plan.carbs, fat: initial.plan.fat } : null
+  );
 
   const payload = () => ({
     displayName: name.trim() || null,
@@ -106,7 +136,10 @@ export default function OnboardingFlow({ lang, initialName }: { lang: Lang; init
   const canNext = step !== 1 || goal != null;
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-[480px] flex-col px-5 pb-8 pt-[max(env(safe-area-inset-top),20px)]">
+    <main className="mx-auto flex min-h-screen w-full max-w-[480px] flex-col px-5 pb-8 pt-[max(env(safe-area-inset-top),20px)] md:max-w-[680px] md:justify-center md:py-10">
+      {/* Wide screens: one centred card with the button right under the content (no empty gap down the page). */}
+      <div className="flex flex-1 flex-col md:flex-none md:rounded-hero md:bg-surface md:p-8 md:shadow-lift">
+      <p data-testid="step-number" className="mb-2 text-sm font-semibold text-muted">{L(lang, `שלב ${step + 1} מתוך ${STEPS}`, `Step ${step + 1} of ${STEPS}`)}</p>
       <div className="mb-6 flex items-center gap-3">
         {step > 0 && (
           <button onClick={() => setStep((s) => s - 1)} aria-label={L(lang, "חזרה", "Back")} className="grid h-10 w-10 place-items-center rounded-full bg-surface shadow-lift">
@@ -120,22 +153,23 @@ export default function OnboardingFlow({ lang, initialName }: { lang: Lang; init
         </div>
       </div>
 
-      <div className="flex-1 animate-rise" key={step}>
+      <div className="flex-1 animate-rise md:flex-none" key={step}>
         {step === 0 && (
           <div>
             <Pilot size={88} mood="cheer" />
             <h1 className="mt-5 text-[30px] font-extrabold leading-tight">{L(lang, "היי, אני פיילוט. המאמן האישי שלך.", "Hi, I'm Pilot. Your personal coach.")}</h1>
             <p className="mt-3 leading-relaxed text-muted">{L(lang, "שתי דקות של היכרות, ואבנה לך יעדי תזונה ותוכנית אימונים — ואסביר כל מספר.", "Two minutes to get to know you, and I'll build your nutrition targets and training plan — and explain every number.")}</p>
             <label className="mt-8 block">
-              <span className="mb-1.5 block font-medium">{L(lang, "איך לקרוא לך?", "What should I call you?")}</span>
+              <span className="mb-1.5 block font-medium">{L(lang, "איך לקרוא לך?", "What should I call you?")}<Tag kind="optional" lang={lang} /></span>
               <input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} className="h-14 w-full rounded-[16px] border border-line bg-surface px-4 text-lg" />
             </label>
           </div>
         )}
         {step === 1 && (
           <div>
-            <h1 className="text-[26px] font-extrabold">{L(lang, "מה המטרה העיקרית?", "What's your main goal?")}</h1>
-            <div className="mt-5 space-y-2.5">
+            <h1 className="text-[26px] font-extrabold">{L(lang, "מה המטרה העיקרית?", "What's your main goal?")}<Tag kind="required" lang={lang} /></h1>
+            <p className="mt-2 text-sm text-muted">{L(lang, "אין בחירה מראש — בחר/י אחת כדי להמשיך.", "Nothing is pre-selected — pick one to continue.")}</p>
+            <div className="mt-5 space-y-2.5 md:grid md:grid-cols-2 md:gap-3 md:space-y-0">
               <Option on={goal === "weight_loss"} onClick={() => setGoal("weight_loss")} title={L(lang, "ירידה במשקל", "Lose weight")} body={L(lang, "בקצב בריא, בלי לאבד שריר", "At a healthy pace, keeping muscle")} />
               <Option on={goal === "muscle_gain"} onClick={() => setGoal("muscle_gain")} title={L(lang, "בניית שריר", "Build muscle")} body={L(lang, "עודף קטן וחלבון גבוה", "Small surplus, high protein")} />
               <Option on={goal === "recomposition"} onClick={() => setGoal("recomposition")} title={L(lang, "חיטוב", "Recomposition")} body={L(lang, "פחות שומן, יותר שריר", "Less fat, more muscle")} />
@@ -146,12 +180,13 @@ export default function OnboardingFlow({ lang, initialName }: { lang: Lang; init
         {step === 2 && (
           <div className="space-y-5">
             <h1 className="text-[26px] font-extrabold">{L(lang, "כמה נתונים בסיסיים", "A few basics")}</h1>
-            <div><div className="mb-1.5 font-medium">{L(lang, "גיל", "Age")}</div><Stepper value={age} onChange={(v) => setAge(Math.round(v))} min={14} max={100} unit={L(lang, "שנים", "yrs")} /></div>
-            <div><div className="mb-1.5 font-medium">{L(lang, "גובה", "Height")}</div><Stepper value={height} onChange={(v) => setHeight(Math.round(v))} min={120} max={230} unit={L(lang, 'ס"מ', "cm")} /></div>
-            <div><div className="mb-1.5 font-medium">{L(lang, "משקל נוכחי", "Current weight")}</div><Stepper value={weight} onChange={setWeight} step={0.5} decimals={1} min={30} max={350} unit={L(lang, 'ק"ג', "kg")} /></div>
+            <p className="text-sm text-muted">{L(lang, "הערכים שמופיעים הם נקודת התחלה בלבד. החישוב משתמש בנתונים שלך, אז כדאי לעדכן כל אחד.", "The values shown are only a starting point. The calculation uses your numbers, so set each one.")}</p>
+            <div><div className="mb-1.5 font-medium">{L(lang, "גיל", "Age")}<Tag kind="required" lang={lang} /></div><Stepper value={age} onChange={(v) => { setAge(Math.round(v)); touch("age"); }} min={14} max={100} unit={L(lang, "שנים", "yrs")} /><DefaultNote show={!touched.has("age")} lang={lang} /></div>
+            <div><div className="mb-1.5 font-medium">{L(lang, "גובה", "Height")}<Tag kind="required" lang={lang} /></div><Stepper value={height} onChange={(v) => { setHeight(Math.round(v)); touch("height"); }} min={120} max={230} unit={L(lang, 'ס"מ', "cm")} /><DefaultNote show={!touched.has("height")} lang={lang} /></div>
+            <div><div className="mb-1.5 font-medium">{L(lang, "משקל נוכחי", "Current weight")}<Tag kind="required" lang={lang} /></div><Stepper value={weight} onChange={(v) => { setWeight(v); touch("weight"); }} step={0.5} decimals={1} min={30} max={350} unit={L(lang, 'ק"ג', "kg")} /><DefaultNote show={!touched.has("weight")} lang={lang} /></div>
             {(goal === "weight_loss" || goal === "muscle_gain" || goal === "recomposition") && (
               <div>
-                <div className="mb-1.5 font-medium">{L(lang, "משקל יעד (לא חובה)", "Goal weight (optional)")}</div>
+                <div className="mb-1.5 font-medium">{L(lang, "משקל יעד", "Goal weight")}<Tag kind="optional" lang={lang} /></div>
                 {target == null ? (
                   <button onClick={() => setTarget(Math.round(weight + (goal === "muscle_gain" ? 3 : -5)))} className="h-11 rounded-pill border border-line bg-surface px-4 text-sm font-medium">{L(lang, "הוספת משקל יעד", "Add a goal weight")}</button>
                 ) : (
@@ -163,41 +198,42 @@ export default function OnboardingFlow({ lang, initialName }: { lang: Lang; init
         )}
         {step === 3 && (
           <div>
-            <h1 className="text-[26px] font-extrabold">{L(lang, "מין, לצורך החישוב", "Sex, for the calculation")}</h1>
+            <h1 className="text-[26px] font-extrabold">{L(lang, "מין, לצורך החישוב", "Sex, for the calculation")}<Tag kind="optional" lang={lang} /></h1>
             <p className="mt-2 text-sm leading-relaxed text-muted">{L(lang, "נוסחת קצב חילוף החומרים שונה מעט בין גברים לנשים. אם לא תרצה לשתף, אשתמש בממוצע — ההבדל קטן, ואתאים לפי הנתונים בהמשך.", "The metabolic formula differs slightly by sex. If you'd rather not share, I'll use the midpoint — the difference is small, and I'll adjust from your data later.")}</p>
             <div className="mt-5 space-y-2.5">
-              <Option on={sex === "male"} onClick={() => { setSex("male"); setConsent(true); }} title={L(lang, "זכר", "Male")} />
-              <Option on={sex === "female"} onClick={() => { setSex("female"); setConsent(true); }} title={L(lang, "נקבה", "Female")} />
-              <Option on={sex === "other"} onClick={() => { setSex("other"); setConsent(false); }} title={L(lang, "מעדיף/ה לא לציין", "Prefer not to say")} />
+              <Option on={sex === "male"} onClick={() => { setSex("male"); setConsent(true); touch("sex"); }} title={L(lang, "זכר", "Male")} />
+              <Option on={sex === "female"} onClick={() => { setSex("female"); setConsent(true); touch("sex"); }} title={L(lang, "נקבה", "Female")} />
+              <Option on={sex === "other"} onClick={() => { setSex("other"); setConsent(false); touch("sex"); }} title={L(lang, "מעדיף/ה לא לציין", "Prefer not to say")} isDefault={!touched.has("sex")} lang={lang} />
             </div>
           </div>
         )}
         {step === 4 && (
           <div>
-            <h1 className="text-[26px] font-extrabold">{L(lang, "כמה את/ה זז/ה ביום רגיל?", "How active is a normal day?")}</h1>
+            <h1 className="text-[26px] font-extrabold">{L(lang, "כמה את/ה זז/ה ביום רגיל?", "How active is a normal day?")}<Tag kind="required" lang={lang} /></h1>
             <p className="mt-2 text-sm text-muted">{L(lang, "לא כולל אימונים — רק העבודה והשגרה.", "Not counting workouts — just work and routine.")}</p>
-            <div className="mt-5 space-y-2.5">
-              <Option on={activity === "sedentary"} onClick={() => setActivity("sedentary")} title={L(lang, "בעיקר ישיבה", "Mostly sitting")} body={L(lang, "עבודה משרדית, מעט הליכה", "Desk job, little walking")} />
-              <Option on={activity === "light"} onClick={() => setActivity("light")} title={L(lang, "קל", "Light")} body={L(lang, "קצת הליכה במהלך היום", "Some walking during the day")} />
-              <Option on={activity === "moderate"} onClick={() => setActivity("moderate")} title={L(lang, "בינוני", "Moderate")} body={L(lang, "הרבה על הרגליים", "On your feet a lot")} />
-              <Option on={activity === "active"} onClick={() => setActivity("active")} title={L(lang, "פעיל", "Active")} body={L(lang, "עבודה פיזית", "Physical work")} />
+            <div className="mt-5 space-y-2.5 md:grid md:grid-cols-2 md:gap-3 md:space-y-0">
+              <Option on={activity === "sedentary"} onClick={() => { setActivity("sedentary"); touch("activity"); }} isDefault={!touched.has("activity")} lang={lang} title={L(lang, "בעיקר ישיבה", "Mostly sitting")} body={L(lang, "עבודה משרדית, מעט הליכה", "Desk job, little walking")} />
+              <Option on={activity === "light"} onClick={() => { setActivity("light"); touch("activity"); }} isDefault={!touched.has("activity")} lang={lang} title={L(lang, "קל", "Light")} body={L(lang, "קצת הליכה במהלך היום", "Some walking during the day")} />
+              <Option on={activity === "moderate"} onClick={() => { setActivity("moderate"); touch("activity"); }} isDefault={!touched.has("activity")} lang={lang} title={L(lang, "בינוני", "Moderate")} body={L(lang, "הרבה על הרגליים", "On your feet a lot")} />
+              <Option on={activity === "active"} onClick={() => { setActivity("active"); touch("activity"); }} isDefault={!touched.has("activity")} lang={lang} title={L(lang, "פעיל", "Active")} body={L(lang, "עבודה פיזית", "Physical work")} />
             </div>
           </div>
         )}
         {step === 5 && (
           <div>
             <h1 className="text-[26px] font-extrabold">{L(lang, "אימונים", "Training")}</h1>
-            <div className="mb-2 mt-5 font-medium">{L(lang, "כמה אימונים בשבוע מתאים לך באמת?", "How many workouts a week really fit?")}</div>
+            <div className="mb-2 mt-5 font-medium">{L(lang, "כמה אימונים בשבוע מתאים לך באמת?", "How many workouts a week really fit?")}<Tag kind="required" lang={lang} /></div>
             <div className="grid grid-cols-6 gap-1.5">
               {[1, 2, 3, 4, 5, 6].map((n) => (
-                <button key={n} onClick={() => setDays(n)} aria-pressed={days === n} className={`h-12 rounded-[12px] font-bold ${days === n ? "bg-ink text-paper" : "bg-surface shadow-lift"}`}>{n}</button>
+                <button key={n} onClick={() => { setDays(n); touch("days"); }} aria-pressed={days === n} className={`h-12 rounded-[12px] font-bold ${days === n ? "bg-ink text-paper" : "bg-surface shadow-lift"}`}>{n}</button>
               ))}
             </div>
-            <div className="mb-2 mt-6 font-medium">{L(lang, "איפה מתאמנים?", "Where do you train?")}</div>
+            {!touched.has("days") && <p data-testid="default-hint" className="mt-1 text-xs text-muted">{L(lang, "3 נבחר מראש כברירת מחדל — אפשר לשנות", "3 is pre-selected as a default — change it if needed")}</p>}
+            <div className="mb-2 mt-6 font-medium">{L(lang, "איפה מתאמנים?", "Where do you train?")}<Tag kind="required" lang={lang} /></div>
             <div className="space-y-2.5">
-              <Option on={equipment === "gym"} onClick={() => setEquipment("gym")} title={L(lang, "חדר כושר", "Gym")} />
-              <Option on={equipment === "home"} onClick={() => setEquipment("home")} title={L(lang, "בבית, עם משקולות יד", "Home, with dumbbells")} />
-              <Option on={equipment === "bodyweight"} onClick={() => setEquipment("bodyweight")} title={L(lang, "בלי ציוד", "No equipment")} />
+              <Option on={equipment === "gym"} onClick={() => { setEquipment("gym"); touch("equipment"); }} isDefault={!touched.has("equipment")} lang={lang} title={L(lang, "חדר כושר", "Gym")} />
+              <Option on={equipment === "home"} onClick={() => { setEquipment("home"); touch("equipment"); }} isDefault={!touched.has("equipment")} lang={lang} title={L(lang, "בבית, עם משקולות יד", "Home, with dumbbells")} />
+              <Option on={equipment === "bodyweight"} onClick={() => { setEquipment("bodyweight"); touch("equipment"); }} isDefault={!touched.has("equipment")} lang={lang} title={L(lang, "בלי ציוד", "No equipment")} />
             </div>
             <p className="mt-3 text-xs text-muted">{L(lang, "אבחר לך תוכנית מוכנה שמתאימה — אפשר להחליף בכל רגע.", "I'll pick a matching ready-made plan — switch anytime.")}</p>
           </div>
@@ -206,11 +242,11 @@ export default function OnboardingFlow({ lang, initialName }: { lang: Lang; init
           <div className="space-y-5">
             <h1 className="text-[26px] font-extrabold">{L(lang, "אוכל", "Food")}</h1>
             <label className="block">
-              <span className="mb-1.5 block font-medium">{L(lang, "העדפות (לא חובה)", "Preferences (optional)")}</span>
+              <span className="mb-1.5 block font-medium">{L(lang, "העדפות", "Preferences")}<Tag kind="optional" lang={lang} /></span>
               <input value={prefs} onChange={(e) => setPrefs(e.target.value)} placeholder={L(lang, "למשל: צמחוני, כשר, לא אוהב דגים", "e.g. vegetarian, kosher, no fish")} className="h-14 w-full rounded-[16px] border border-line bg-surface px-4" />
             </label>
             <label className="block">
-              <span className="mb-1.5 block font-medium">{L(lang, "אלרגיות או מאכלים להימנע מהם", "Allergies or foods to avoid")}</span>
+              <span className="mb-1.5 block font-medium">{L(lang, "אלרגיות או מאכלים להימנע מהם", "Allergies or foods to avoid")}<Tag kind="optional" lang={lang} /></span>
               <input value={allergies} onChange={(e) => setAllergies(e.target.value)} placeholder={L(lang, "למשל: בוטנים, לקטוז", "e.g. peanuts, lactose")} className="h-14 w-full rounded-[16px] border border-line bg-surface px-4" />
             </label>
             <p className="text-xs text-muted">{L(lang, "אתחשב בזה בכל הצעת ארוחה.", "I'll respect this in every meal suggestion.")}</p>
@@ -239,6 +275,7 @@ export default function OnboardingFlow({ lang, initialName }: { lang: Lang; init
                 </div>
               ))}
             </div>
+            <CalorieExplainer lang={lang} plan={plan} edit={edit} onReset={() => setEdit({ calories: plan.calories, protein: plan.protein, carbs: plan.carbs, fat: plan.fat })} />
             <div className="mt-5 rounded-card bg-sage-soft p-4">
               <h2 className="mb-2 font-bold">{L(lang, "איך חישבתי", "How I calculated this")}</h2>
               <ol className="list-decimal space-y-1.5 ps-5 text-sm leading-relaxed">
@@ -268,6 +305,47 @@ export default function OnboardingFlow({ lang, initialName }: { lang: Lang; init
           </Button>
         )}
       </div>
+      </div>
     </main>
+  );
+}
+
+/**
+ * The calorie adjuster, explained: what the − / + do, what a change affects, and what "recommended" means.
+ * The weekly figure is the common ~7,700 kcal ≈ 1 kg approximation, shown as an estimate.
+ */
+export function CalorieExplainer({ lang, plan, edit, onReset }: { lang: Lang; plan: Plan; edit: { calories: number; protein: number; carbs: number; fat: number }; onReset: () => void }) {
+  const delta = edit.calories - plan.calories;
+  const perWeekKg = Math.round(((Math.abs(delta) * 7) / 7700) * 100) / 100;
+  const fromMacros = edit.protein * 4 + edit.carbs * 4 + edit.fat * 9;
+  const mismatch = Math.abs(fromMacros - edit.calories) > edit.calories * 0.1;
+  return (
+    <div data-testid="calorie-explainer" className="mt-4 rounded-card bg-surface p-4 text-sm leading-relaxed shadow-lift">
+      <h2 className="mb-1 font-bold">{L(lang, "מה עושים הכפתורים − / +", "What the − / + buttons do")}</h2>
+      <p>
+        {L(
+          lang,
+          `המספר המומלץ (${plan.calories} קלוריות ביום) חושב מהנתונים שלך ומהמטרה שבחרת. הכפתורים משנים את היעד היומי ב-50 קלוריות (ובחלבון, פחמימות ושומן ב-5 גרם). היעד הזה הוא מה שהמאמן ימדוד מולו כל יום ואיתו ישווה את המגמה.`,
+          `The recommended number (${plan.calories} kcal a day) comes from your details and goal. The buttons change the daily target by 50 kcal (protein, carbs and fat by 5 g). It's what the coach measures each day against, and compares your trend with.`
+        )}
+      </p>
+      <p className="mt-2" data-testid="calorie-delta">
+        {delta === 0
+          ? L(lang, "כרגע: המומלץ, בלי שינוי.", "Now: the recommended value, unchanged.")
+          : L(
+              lang,
+              `כרגע: ${delta > 0 ? "+" : "−"}${Math.abs(delta)} קלוריות ביום מהמומלץ — בערך ${perWeekKg} ק"ג בשבוע ${delta > 0 ? "פחות ירידה / יותר עלייה" : "יותר ירידה"} מהצפוי (הערכה גסה; המאמן יתאים לפי ההתקדמות בפועל).`,
+              `Now: ${delta > 0 ? "+" : "−"}${Math.abs(delta)} kcal a day vs recommended — about ${perWeekKg} kg a week ${delta > 0 ? "less loss / more gain" : "more loss"} than planned (a rough estimate; the coach adjusts from your actual progress).`
+            )}
+      </p>
+      {mismatch && (
+        <p className="mt-2 font-medium text-bad" data-testid="macro-mismatch">
+          {L(lang, `החלבון, הפחמימות והשומן שבחרת שווים כ-${fromMacros} קלוריות, לא ${edit.calories}. כדאי לאזן, אחרת יישמרו היעדים המחושבים.`, `Your protein, carbs and fat add up to about ${fromMacros} kcal, not ${edit.calories}. Balance them, or the calculated targets are kept.`)}
+        </p>
+      )}
+      {(delta !== 0 || edit.protein !== plan.protein || edit.carbs !== plan.carbs || edit.fat !== plan.fat) && (
+        <button type="button" onClick={onReset} className="mt-2 font-medium text-coral-strong underline">{L(lang, "חזרה לערכים המומלצים", "Back to the recommended values")}</button>
+      )}
+    </div>
   );
 }

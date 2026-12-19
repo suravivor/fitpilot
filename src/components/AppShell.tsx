@@ -37,20 +37,31 @@ export default function AppShell({
   const FabIcon = fab?.icon === "play" ? Play : fab?.icon === "plus" ? Plus : Camera;
   return (
     <>
-      <main className={`mx-auto w-full ${wide ? "max-w-[720px]" : "max-w-[520px]"} px-4 pb-40 pt-[max(env(safe-area-inset-top),18px)]`}>{children}</main>
+      {/* The bottom padding always clears the whole bottom bar (with the action row when there is one). */}
+      <main
+        data-testid="app-main"
+        className={`mx-auto w-full ${wide ? "max-w-[720px]" : "max-w-[520px]"} px-4 pt-[max(env(safe-area-inset-top),18px)] ${fab ? "pb-[calc(184px+env(safe-area-inset-bottom))]" : "pb-[calc(120px+env(safe-area-inset-bottom))]"}`}
+      >
+        {children}
+      </main>
 
+      {/* One bottom bar: the main action (e.g. snap a meal) is DOCKED in it, above the tabs — never a pill floating
+          over cards, buttons or the end of the page, on phones or wide screens. */}
+      <div data-testid="bottom-bar" className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-surface/95 shadow-nav backdrop-blur safe-bottom">
       {fab && (
-        <Link
-          href={fab.href}
-          aria-label={fab.label}
-          className="fixed bottom-[calc(84px+env(safe-area-inset-bottom))] end-4 z-30 flex h-14 items-center gap-2 rounded-pill bg-coral-strong pe-5 ps-4 text-on-coral shadow-lift transition active:scale-95 md:end-[max(1rem,calc(50%-260px+1rem))]"
-        >
-          <FabIcon size={22} strokeWidth={2.4} />
-          <span className="text-[15px] font-semibold">{fab.label}</span>
-        </Link>
+        <div className={`mx-auto w-full ${wide ? "max-w-[720px]" : "max-w-[520px]"} px-4 pt-2`}>
+          <Link
+            href={fab.href}
+            aria-label={fab.label}
+            data-testid="fab"
+            className="flex h-12 w-full items-center justify-center gap-2 rounded-pill bg-coral-strong px-5 text-on-coral shadow-lift transition active:scale-95"
+          >
+            <FabIcon size={22} strokeWidth={2.4} />
+            <span className="text-[15px] font-semibold">{fab.label}</span>
+          </Link>
+        </div>
       )}
-
-      <nav aria-label={L(lang, "ניווט ראשי", "Main navigation")} className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-surface/95 shadow-nav backdrop-blur safe-bottom">
+      <nav aria-label={L(lang, "ניווט ראשי", "Main navigation")}>
         <ul className="mx-auto grid max-w-[560px] grid-cols-5">
           {tabs.map((t) => {
             const on = t.key === active;
@@ -64,8 +75,13 @@ export default function AppShell({
                   <span className={`grid h-8 w-12 place-items-center rounded-pill transition ${on ? "bg-coral-soft" : ""}`}>{t.icon}</span>
                   {t.label}
                   {t.key === "coach" && unread > 0 && (
-                    <span className="absolute top-2 end-[calc(50%-22px)] grid h-[18px] min-w-[18px] place-items-center rounded-pill bg-coral px-1 text-[10px] font-bold text-white">
-                      {unread > 9 ? "9+" : unread}
+                    <span
+                      className="absolute top-2 end-[calc(50%-22px)] grid h-[18px] min-w-[18px] place-items-center rounded-pill bg-coral px-1 text-[10px] font-bold text-white"
+                      title={L(lang, `${unread} הודעות חדשות מהמאמן`, `${unread} new coach messages`)}
+                      aria-label={L(lang, `${unread} הודעות חדשות מהמאמן`, `${unread} new coach messages`)}
+                      data-testid="coach-unread-badge"
+                    >
+                      <span aria-hidden="true">{unread > 9 ? "9+" : unread}</span>
                     </span>
                   )}
                 </Link>
@@ -74,11 +90,12 @@ export default function AppShell({
           })}
         </ul>
       </nav>
+      </div>
     </>
   );
 }
 
-export function PageHeader({ title, subtitle, action, back }: { title: string; subtitle?: string; action?: ReactNode; back?: { href: string; label: string } }) {
+export function PageHeader({ title, subtitle, action, back }: { title: string; subtitle?: ReactNode; action?: ReactNode; back?: { href: string; label: string } }) {
   return (
     <header className="mb-5 flex items-end justify-between gap-3">
       <div className="min-w-0">

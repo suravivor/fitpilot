@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { getAi, getDb } from "@/lib/cf";
 import { json, readJson, withViewer } from "@/lib/api";
-import { getCorrections, loadCandidateFoods } from "@/lib/repo/foods";
+import { getCorrections, matchCandidates } from "@/lib/repo/foods";
 import { analyze, detectFromText, naiveSplit } from "@/lib/food/analyze";
 
 export const runtime = "edge";
@@ -15,7 +15,7 @@ export const POST = withViewer(async ({ viewer, req }) => {
   const detection = await detectFromText(getAi(), text);
   const items = detection.parsed?.items.length ? detection.parsed.items : naiveSplit(text);
   const [foods, corrections] = await Promise.all([
-    loadCandidateFoods(db, viewer.userId),
+    matchCandidates(db, viewer.userId, items.map((i) => i.name_he)),
     getCorrections(db, viewer.userId, items.map((i) => i.name_he)),
   ]);
   const analysis = analyze(items, foods, corrections, viewer.locale);

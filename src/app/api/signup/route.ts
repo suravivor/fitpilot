@@ -1,22 +1,20 @@
 import { NextResponse } from "next/server";
-import { z } from "zod";
 import { getDb } from "@/lib/cf";
 import { createUser, getUserByEmail } from "@/lib/db";
 import { hashPassword } from "@/lib/auth";
 import { PepperMissingError } from "@/lib/password";
+import { signupSchema } from "@/lib/password-policy";
 
 export const runtime = "edge";
 
-const schema = z.object({
-  email: z.string().email(),
-  password: z.string().min(8, "Password must be at least 8 characters").max(200),
-});
-
 export async function POST(req: Request) {
   const body = await req.json().catch(() => null);
-  const parsed = schema.safeParse(body);
+  const parsed = signupSchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Invalid input" }, { status: 400 });
+    // Machine-readable code (INVALID_EMAIL / PASSWORD_TOO_SHORT / PASSWORD_TOO_LONG); the client maps it to text.
+    const issue = parsed.error.issues[0];
+    const code = issue?.path[0] === "email" ? "INVALID_EMAIL" : issue?.message ?? "SIGNUP_FAILED";
+    return NextResponse.json({ error: code }, { status: 400 });
   }
 
   const db = getDb();

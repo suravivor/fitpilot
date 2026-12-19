@@ -1,4 +1,5 @@
 "use client";
+import { similarEntries, type DayMeal } from "@/lib/food/duplicates";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -7,6 +8,7 @@ import { L, newRequestId, type Lang } from "@/lib/i18n-inline";
 import { Pilot } from "../ui/Pilot";
 import { Button, ButtonLink } from "../ui/Button";
 import { toast } from "../ui/Toast";
+import { useConfirm } from "../ui/useConfirm";
 import MealReview, { type Analysis, type ReviewSubmitItem } from "./MealReview";
 import { slotNow, type Slot } from "./types";
 
@@ -60,6 +62,7 @@ export default function PhotoFlow({ lang, slot }: { lang: Lang; slot: Slot | nul
   const [rotation, setRotation] = useState(0);
   const [zoom, setZoom] = useState(1);
   const [busy, setBusy] = useState(false);
+  const [ask, confirmNode] = useConfirm();
   const [text, setText] = useState("");
   const [listening, setListening] = useState(false);
   const initialSlot = slot ?? slotNow();
@@ -150,6 +153,14 @@ export default function PhotoFlow({ lang, slot }: { lang: Lang; slot: Slot | nul
 
   async function submit(items: ReviewSubmitItem[], mealSlot: Slot) {
     if (stage.s !== "review") return;
+    // Same non-blocking duplicate rule as the diary (task 2.4).
+    try {
+      const day = (await (await fetch("/api/meals", { cache: "no-store" })).json()) as { meals?: DayMeal[] };
+      const hits = similarEntries(items.map((i) => ({ foodId: (i as { foodId?: string | null }).foodId ?? null, name: i.name })), day.meals ?? [], mealSlot);
+      if (hits.length && !(await ask({ message: L(lang, `כבר נרשם היום ${[...new Set(hits.map((h) => h.name))].join(", ")}. להוסיף בכל זאת?`, "Already logged today. Add anyway?"), confirmLabel: L(lang, "הוספה בכל זאת", "Add anyway") }))) return;
+    } catch {
+      /* never block saving because the check failed */
+    }
     setBusy(true);
     try {
       const payloadItems = items.map((i) => ({ ...i, unit: "g" }));
@@ -170,6 +181,7 @@ export default function PhotoFlow({ lang, slot }: { lang: Lang; slot: Slot | nul
 
   return (
     <main className="mx-auto min-h-screen w-full max-w-[520px] px-4 pb-10 pt-[max(env(safe-area-inset-top),16px)]">
+      {confirmNode}
       <header className="mb-4 flex items-center justify-between">
         <h1 className="text-xl font-extrabold">{stage.s === "review" ? L(lang, "בדיקה ואישור", "Review & confirm") : L(lang, "צילום ארוחה", "Snap a meal")}</h1>
         <Link href="/nutrition" aria-label={L(lang, "סגירה", "Close")} className="grid h-10 w-10 place-items-center rounded-full bg-surface shadow-lift">
@@ -316,6 +328,7 @@ export default function PhotoFlow({ lang, slot }: { lang: Lang; slot: Slot | nul
           <p className="mt-1 text-muted">
             <span className="ltr">{stage.mealCalories}</span> {L(lang, "קלוריות בארוחה", "kcal in this meal")}
           </p>
+          <p className="mt-1 text-xs text-muted" data-testid="saved-as-estimate">{L(lang, "נשמר כהערכה, ומסומן ביומן כך שתמיד אפשר לזהות ולתקן.", "Saved as an estimate and marked in your diary, so you can always spot and fix it.")}</p>
           <div className="mt-5 flex gap-6">
             <div>
               <div className="num ltr text-[40px]">{stage.totals.calories}</div>

@@ -7,3 +7,8 @@ node_modules
 .env.local
 .dev.vars
 tsconfig.tsbuildinfo
+
+# Never commit: DB backups, temporary probe keys, release archives
+fitpilot-db-backup-*.sql
+fitpilot-connect-probe-*.txt
+*.zip
