@@ -84,6 +84,38 @@ export const PLAN_TEMPLATES: PlanTemplate[] = [
     ],
   },
   {
+    // Raviv's A/B/C/D split (his own plan document, "תוכנית הדיאטה והאימון של רביב עד יוני 2026"): restored as a
+    // template next to Upper/Lower — both stay available. Sets × reps as in that document; exercises from the global
+    // library only (no migration). Where the library has no exact exercise, the closest one is used and named below.
+    key: "abcd_4",
+    name: { he: "A/B/C/D · 4 אימונים", en: "A/B/C/D · 4 days" },
+    description: {
+      he: "חלוקה ל-4: A חזה ויד אחורית · B גב ויד קדמית · C רגליים · D כתפיים ובטן. חימום 7 דקות הליכון, מנוחה 60–90 שניות. תחליפים מהספרייה: פרפר בכבלים במקום פרפר במכונה, פשיטת מרפקים מעל הראש במקום Skull Crushers, פולי עליון שני באחיזה צרה, ומשיכת פנים במקום פרפר הפוך.",
+      en: "4-day split: A chest & triceps · B back & biceps · C legs · D shoulders & abs. 7-min treadmill warm-up, 60–90 s rest. Library substitutes: cable fly for machine fly, overhead triceps extension for skull crushers, a second lat pulldown with a close grip, face pull for reverse fly.",
+    },
+    daysPerWeek: 4,
+    equipment: "gym",
+    level: "intermediate",
+    days: [
+      {
+        name: { he: "A · חזה ויד אחורית", en: "A · Chest & triceps" },
+        exercises: [ex("ex_incline_db_press", 3, 8, 10, 90), ex("ex_cable_fly", 2, 12, 12, 60), ex("ex_bench_press", 3, 8, 10, 90), ex("ex_tricep_pushdown", 3, 12, 12, 60), ex("ex_overhead_tricep", 2, 12, 12, 60), ex("ex_crunch", 3, 15, 15, 60)],
+      },
+      {
+        name: { he: "B · גב ויד קדמית", en: "B · Back & biceps" },
+        exercises: [ex("ex_lat_pulldown", 3, 8, 10, 90), ex("ex_seated_row", 3, 10, 10, 90), ex("ex_lat_pulldown", 2, 12, 12, 60), ex("ex_face_pull", 2, 15, 15, 60), ex("ex_bicep_curl", 3, 10, 12, 60), ex("ex_hammer_curl", 2, 12, 12, 60)],
+      },
+      {
+        name: { he: "C · רגליים", en: "C · Legs" },
+        exercises: [ex("ex_leg_press", 3, 8, 10, 90), ex("ex_leg_curl", 3, 12, 12, 60), ex("ex_leg_extension", 3, 12, 12, 60), ex("ex_rdl", 3, 10, 10, 90), ex("ex_calf_raise", 3, 15, 15, 60), ex("ex_hanging_leg_raise", 2, 15, 15, 60)],
+      },
+      {
+        name: { he: "D · כתפיים ובטן", en: "D · Shoulders & abs" },
+        exercises: [ex("ex_db_shoulder_press", 3, 8, 10, 90), ex("ex_lateral_raise", 3, 12, 12, 60), ex("ex_face_pull", 3, 12, 12, 60), ex("ex_face_pull", 2, 15, 15, 60), ex("ex_crunch", 3, 15, 15, 60), ex("ex_hanging_leg_raise", 3, 15, 15, 60), ex("ex_plank", 3, 45, 45, 60)],
+      },
+    ],
+  },
+  {
     key: "ppl_3",
     name: { he: "דחיפה / משיכה / רגליים · 3 אימונים", en: "Push / Pull / Legs · 3 days" },
     description: {
