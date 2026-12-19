@@ -45,7 +45,7 @@ export const POST = withViewer(async ({ viewer, req }) => {
       kind: "chat",
       body: viewer.locale === "he" ? `רשמתי לעצמי: "${remember}". אקח את זה בחשבון בהמלצות הבאות. אפשר לראות ולמחוק את מה שאני זוכר בהגדרות.` : `Noted: "${remember}". I'll take it into account. You can review or delete what I remember in Settings.`,
       data: { mode: "memory" },
-      dedupeKey: replyKey,
+      dedupeKey: replyKey, read: true,
     });
     return json({ messages: [userMsg, reply].filter(Boolean) });
   }
@@ -53,6 +53,6 @@ export const POST = withViewer(async ({ viewer, req }) => {
   const s = await buildSnapshot(db, { userId: viewer.userId, locale: viewer.locale, tz: viewer.tz, name: viewer.displayName, profile: viewer.profile });
   const x = await buildExtras(db, s);
   const res = await coachReply(getAi(), s, x, history, message);
-  const reply = await addMessage(db, viewer.userId, { role: "coach", kind: "chat", body: res.text, data: { mode: res.mode, model: res.model }, dedupeKey: replyKey });
+  const reply = await addMessage(db, viewer.userId, { role: "coach", kind: "chat", body: res.text, data: { mode: res.mode, model: res.model }, dedupeKey: replyKey, read: true });
   return json({ messages: [userMsg, reply].filter(Boolean), mode: res.mode });
 });

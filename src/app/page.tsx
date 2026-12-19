@@ -1,3 +1,4 @@
+import Greeting from "@/components/home/Greeting";
 import Link from "next/link";
 import { Check, ChevronLeft, Dumbbell, Scale, Search, Moon } from "lucide-react";
 import { requirePageViewer } from "@/lib/viewer";
@@ -60,7 +61,7 @@ export default async function HomePage() {
       <header className="mb-2 flex items-start justify-between gap-3">
         <div>
           <p className="text-sm text-muted">{fmtDate(s.today, lang)}</p>
-          <h1 className="text-[27px] font-extrabold leading-tight tracking-tight">{plan.greeting}</h1>
+          <h1 className="text-[27px] font-extrabold leading-tight tracking-tight"><Greeting initial={plan.greeting} name={s.name} lang={lang} /></h1>
         </div>
         <Link href="/settings" aria-label={L(lang, "הגדרות ופרופיל", "Settings & profile")} className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-surface text-lg font-bold shadow-lift">
           {(viewer.displayName ?? viewer.email).trim().charAt(0).toUpperCase()}

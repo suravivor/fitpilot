@@ -29,7 +29,7 @@ export interface Snapshot {
   avgProtein7: number | null;
   avgCalories7: number | null;
   weights: WeighIn[];
-  trend: { latest: number | null; trend: number | null; kgPerWeek: number | null; lastWeighIn: string | null; daysSinceWeighIn: number | null };
+  trend: { latest: number | null; trend: number | null; kgPerWeek: number | null; lastWeighIn: string | null; daysSinceWeighIn: number | null; baselineOnlyToday?: boolean };
   plan: Plan | null;
   nextDay: PlanDay | null;
   trainingDaysPerWeek: number | null;
@@ -135,6 +135,11 @@ export async function buildSnapshot(
       kgPerWeek: rate?.kgPerWeek ?? null,
       lastWeighIn: lastW?.date ?? null,
       daysSinceWeighIn: lastW ? daysBetween(lastW.date, today) : null,
+      // Today's only weight is the one typed during onboarding: not a weigh-in the user did.
+      baselineOnlyToday: (() => {
+        const todays = (weightRows as Array<{ measured_at: string; note: string | null }>).filter((w) => String(w.measured_at).slice(0, 10) === today);
+        return todays.length > 0 && todays.every((w) => w.note === "Onboarding baseline");
+      })(),
     },
     plan,
     nextDay,

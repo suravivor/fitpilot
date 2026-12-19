@@ -9,12 +9,13 @@
 // Tone rules from the product brief: friendly, at eye level, never
 // blaming, no shame around food/weight, explain the "why". Hebrew phrasing
 // avoids gendered verbs where possible ("כדאי", "אפשר", "נשאר לך").
+import { greetingText } from "../greeting";
 import type { Snapshot } from "./snapshot";
 import { activeInterventions, missedWorkout } from "./active";
 import { waterReminder } from "../hydration";
 import type { Suggestion } from "./suggest";
 import type { LifeCoachState } from "./lifecoach";
-import { addDays, hebrewDayPart, hmToMinutes, weekStart } from "../time";
+import { addDays, hmToMinutes, weekStart } from "../time";
 
 export interface Task {
   kind: "log" | "protein" | "workout" | "weigh" | "water";
@@ -102,11 +103,7 @@ function workoutName(s: Snapshot) {
 }
 
 export function greeting(s: Snapshot): string {
-  const part = hebrewDayPart(s.minutes);
-  const name = s.name ? ` ${s.name}` : "";
-  const he = { morning: "בוקר טוב", noon: "צהריים טובים", afternoon: "אחר צהריים טובים", evening: "ערב טוב", night: "לילה טוב" }[part];
-  const en = { morning: "Good morning", noon: "Good afternoon", afternoon: "Good afternoon", evening: "Good evening", night: "Good evening" }[part];
-  return L(s, `${he}${name}`, `${en}${name}`);
+  return greetingText(s.minutes, s.name, s.locale === "en" ? "en" : "he");
 }
 
 export function dailyPlan(s: Snapshot, x: Extras): { greeting: string; tasks: Task[]; focus: Focus } {
@@ -116,7 +113,9 @@ export function dailyPlan(s: Snapshot, x: Extras): { greeting: string; tasks: Ta
   tasks.push({
     kind: "log",
     title: L(s, "לתעד את הארוחות של היום", "Log today's meals"),
-    done: s.todayMeals >= 3 || (!!t && s.todayTotals.calories >= t.calories_kcal * 0.8),
+    // Done only when the day is really logged: three meals, or two that already cover most of the calories.
+    // (One big meal used to tick it.)
+    done: s.todayMeals >= 3 || (s.todayMeals >= 2 && !!t && s.todayTotals.calories >= t.calories_kcal * 0.8),
     progress: Math.min(1, s.todayMeals / 3),
     detail: s.todayMeals ? L(s, `${s.todayMeals} נרשמו`, `${s.todayMeals} logged`) : null,
     href: "/log",
@@ -145,7 +144,8 @@ export function dailyPlan(s: Snapshot, x: Extras): { greeting: string; tasks: Ta
   }
 
   const weighDue = (s.trend.daysSinceWeighIn == null || s.trend.daysSinceWeighIn >= 6) && !measurementCovered(x);
-  if (weighDue || s.trend.daysSinceWeighIn === 0) {
+  // The onboarding weight is not a weigh-in: on the first day the task is neither shown as done nor due.
+  if (!s.trend.baselineOnlyToday && (weighDue || s.trend.daysSinceWeighIn === 0)) {
     tasks.push({
       kind: "weigh",
       title: L(s, "שקילת בוקר", "Morning weigh-in"),

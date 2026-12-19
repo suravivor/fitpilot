@@ -23,7 +23,7 @@ export interface CoachMessage {
 export async function addMessage(
   db: D1Database,
   userId: string,
-  m: { role: "user" | "coach"; kind: MessageKind; body: string; data?: unknown; dedupeKey?: string | null }
+  m: { role: "user" | "coach"; kind: MessageKind; body: string; data?: unknown; dedupeKey?: string | null; read?: boolean }
 ): Promise<CoachMessage | null> {
   const id = newId("cm");
   const res = await db
@@ -39,7 +39,7 @@ export async function addMessage(
       m.body.slice(0, 4000),
       m.data ? JSON.stringify(m.data).slice(0, 6000) : null,
       m.dedupeKey ?? null,
-      m.role === "user" ? new Date().toISOString() : null
+      m.role === "user" || m.read ? new Date().toISOString() : null
     )
     .run();
   if ((res.meta?.changes ?? 0) === 0) return null;
@@ -67,12 +67,26 @@ export async function listMessages(db: D1Database, userId: string, limit = 50, b
   return rows.reverse();
 }
 
+/**
+ * Real unread coach messages for the badge: not opened in the app AND not already delivered to the user by
+ * their assistant (e.g. on WhatsApp — reported with report_delivery). Chat replies are created read (the user
+ * is in the conversation). A database without 0016 falls back to the plain count.
+ */
 export async function unreadCount(db: D1Database, userId: string): Promise<number> {
-  const r = await db
-    .prepare(`SELECT COUNT(*) AS n FROM coach_messages WHERE user_id = ? AND role = 'coach' AND read_at IS NULL`)
-    .bind(userId)
-    .first<{ n: number }>();
-  return Number(r?.n ?? 0);
+  try {
+    const r = await db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM coach_messages m
+          WHERE m.user_id = ? AND m.role = 'coach' AND m.read_at IS NULL
+            AND NOT EXISTS (SELECT 1 FROM delivery_claims c WHERE c.user_id = m.user_id AND c.event_id = m.dedupe_key AND c.status = 'delivered' AND c.channel = 'assistant')`
+      )
+      .bind(userId)
+      .first<{ n: number }>();
+    return Number(r?.n ?? 0);
+  } catch {
+    const r = await db.prepare(`SELECT COUNT(*) AS n FROM coach_messages WHERE user_id = ? AND role = 'coach' AND read_at IS NULL`).bind(userId).first<{ n: number }>();
+    return Number(r?.n ?? 0);
+  }
 }
 
 export async function markAllRead(db: D1Database, userId: string) {

@@ -5,6 +5,8 @@ const BUILD = process.env.FITPILOT_BUILD ?? "dev";
 // a new deployment from an edge still serving the previous one.
 const nextConfig = {
   env: { FITPILOT_BUILD: BUILD },
+  // Never show a cached dynamic page after navigating back (e.g. the coach badge right after reading the messages).
+  experimental: { staleTimes: { dynamic: 0 } },
   async headers() {
     return [{ source: "/:path*", headers: [{ key: "x-fitpilot-build", value: BUILD }] }];
   },
