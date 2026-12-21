@@ -14,6 +14,8 @@ ok "guide names the exchange endpoint" "yes" "$(echo "$G" | grep -q '/api/connec
 O=$(curl -s -A "$UA" "$B/api/connect/v1/openapi")
 ok "OpenAPI documents POST /api/connect/v1/pair" "pair" "$(echo "$O" | jv 'paths./api/connect/v1/pair.post.operationId' 2>/dev/null)"
 ok "exchange endpoint exists (GET → 405, POST only)" "405" "$(curl -s -o /dev/null -w '%{http_code}' -A "$UA" "$B/api/connect/v1/pair")"
-C=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -A "$UA" "$B/connect")
-ok "/connect requires sign-in (redirect, not 404/500)" "yes" "$(echo "$C" | grep -qE '^30[0-9] ' && echo yes || echo no)"; echo "  /connect → $C"
+# /connect renders a signed-out view (200) with a sign-in link (by design since 12-06), not a redirect.
+CH=$(curl -s -w '\n%{http_code}' -A "$UA" "$B/connect")
+ok "/connect answers 200" "200" "$(echo "$CH" | tail -1)"
+ok "/connect signed-out view offers sign-in back to /connect" "yes" "$(echo "$CH" | grep -q 'data-testid="connect-login"' && echo "$CH" | grep -q 'login?next=/connect' && echo yes || echo no)"
 echo "RESULT: $pass passed, $fail failed"; [ "$fail" = 0 ]
