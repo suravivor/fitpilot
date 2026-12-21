@@ -1,6 +1,6 @@
 # FitPilot — Production deploy: branch main → Cloudflare Pages project "fitpilot", production branch "main"
 # (https://fitpilot.pages.dev). MANUAL ONLY (Actions → this workflow → Run workflow, on branch main), and only for
-# the exact build Raviv approved. Order: verified full backup → only pending migrations (0016) → data check →
+# the exact build Raviv approved. Order: verified full backup → only pending migrations (0017) → data check →
 # build → deploy → live check. Never runs on push.
 name: Production deploy (main → fitpilot.pages.dev) — manual, approved build only
 
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       approved_build:
-        description: "Exact build Raviv approved (must be hybridfix-202612191015)"
+        description: "Exact build Raviv approved (must be oneclick-202612210730)"
         required: true
       confirm:
         description: "Type DEPLOY-PRODUCTION"
@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  BUILD_ID: hybridfix-202612191015
+  BUILD_ID: oneclick-202612210730
   PROD_DB: fitpilot_db_preview
   PROD_D1_ID: 8bb17311-926c-4dcf-bb56-f09c9332218e
   PREVIEW_D1_ID: ${{ vars.PREVIEW_D1_ID }}
@@ -65,17 +65,19 @@ jobs:
           sed -i "s/REPLACE-WITH-ISOLATED-PREVIEW-D1-ID/${PREVIEW_D1_ID}/" wrangler.toml
           [ "$(grep -c "${PROD_D1_ID}" wrangler.toml)" = "1" ]
 
-      - name: Applied migrations BEFORE (must be 0001–0015, or 0001–0016 if already applied)
+      - name: Applied migrations BEFORE (must be an exact prefix of the repo list, at least 0001–0016)
         run: |
           set -euo pipefail
           ${WR} d1 execute ${PROD_DB} --remote --json --command "SELECT name FROM d1_migrations ORDER BY id" > migrations-before.json
           node -e '
             const rows = JSON.parse(require("fs").readFileSync("migrations-before.json","utf8"))[0].results.map(r => r.name);
             const want = require("fs").readdirSync("migrations").filter(f => f.endsWith(".sql")).sort();
-            const ok15 = JSON.stringify(rows) === JSON.stringify(want.slice(0, 15));
-            const ok16 = JSON.stringify(rows) === JSON.stringify(want);
+            // Production is known to be at 0001–0016 (hybridfix-202612191015). Accept only an exact prefix of the
+            // repo's ordered list of at least 16 files; anything else (unknown, missing or reordered) → STOP.
+            const isPrefix = rows.length >= 16 && rows.length <= want.length && rows.every((n, i) => n === want[i]);
             console.log("applied:", rows.join(", "));
-            if (!ok15 && !ok16) { console.error("::error::Production migrations are not exactly 0001–0015 (or 0001–0016). STOP — nothing changed."); process.exit(1); }
+            console.log("pending:", want.slice(rows.length).join(", ") || "(none)");
+            if (!isPrefix) { console.error("::error::Production migrations are not an exact prefix (≥0001–0016) of the repo list. STOP — nothing changed."); process.exit(1); }
           '
 
       - name: Full backup of Production D1 + row counts + Time Travel bookmark
@@ -101,7 +103,7 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
-      - name: "Apply ONLY pending migrations (expected: 0016_delivery_claims.sql)"
+      - name: "Apply ONLY pending migrations (expected: 0017_connect_pairings.sql)"
         run: ${WR} d1 migrations apply ${PROD_DB} --remote
 
       - name: Verify migrations and data AFTER
@@ -114,12 +116,12 @@ jobs:
             const fs = require("fs"); const r = f => JSON.parse(fs.readFileSync(f,"utf8"))[0].results;
             const names = r("migrations-after.json").map(x => x.name);
             const want = fs.readdirSync("migrations").filter(f => f.endsWith(".sql")).sort();
-            if (JSON.stringify(names) !== JSON.stringify(want)) { console.error("::error::Applied migrations are not exactly 0001–0016:", names); process.exit(1); }
+            if (JSON.stringify(names) !== JSON.stringify(want)) { console.error("::error::Applied migrations are not exactly the full repo list:", names); process.exit(1); }
             if (r("claims-table.json").length !== 1) { console.error("::error::delivery_claims table missing"); process.exit(1); }
             const b = r("counts-before.json")[0], a = r("counts-after.json")[0];
             const lost = Object.keys(b).filter(k => a[k] < b[k]);
             if (lost.length) { console.error("::error::Rows lost:", lost, b, a, "— restore from the backup artifact."); process.exit(1); }
-            console.log("0001–0016 applied; delivery_claims present; no rows lost", a);
+            console.log("all migrations applied; delivery_claims present; no rows lost", a);
           '
 
       - name: Build

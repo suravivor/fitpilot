@@ -19,6 +19,21 @@ export const ALL_SCOPES = [...READ_SCOPES, ...PROPOSE_SCOPES, ...REPORT_SCOPES] 
 /** The only permissions an existing connection can gain through "הוספת ההרשאות" (PRD v1.2). */
 export const UPGRADE_SCOPES = ["propose:edit", "propose:context", "report:delivery"] as const;
 export type Scope = (typeof ALL_SCOPES)[number];
+/**
+ * One-click connection default = the minimum an assistant needs to be useful: read, propose NEW entries
+ * (each one waits for the user's approval in the app), and delivery coordination (so the coach does not
+ * repeat a reminder). Deliberately NOT included: propose:edit (changes existing entries) and propose:context
+ * (fitness/nutrition/sleep/water context is saved WITHOUT approval). Both can be added later only by the
+ * user's explicit choice ("הוספת ההרשאות", UPGRADE_SCOPES).
+ */
+export const PAIRING_DEFAULT_SCOPES: Scope[] = [
+  ...READ_SCOPES,
+  "propose:meal",
+  "propose:water",
+  "propose:weight",
+  "propose:workout",
+  ...REPORT_SCOPES,
+];
 
 export const SCOPE_LABELS: Record<Scope, string> = {
   "read:profile": "פרופיל: מטרה, ימי אימון, העדפות ומגבלות תזונה",

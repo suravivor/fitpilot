@@ -24,6 +24,8 @@ interface CloudflareEnv {
   ADMIN_EMAILS?: string;
   /** FitPilot Connect (optional assistant access). OFF unless exactly "true". */
   CONNECT_ENABLED?: string;
+  /** Optional, NOT secret: the assistant's WhatsApp number (digits) so the one-click message opens that chat directly. */
+  CONNECT_ASSISTANT_WHATSAPP?: string;
   /** Temporary Bearer probe: SHA-256 hex of the probe token, and its ISO expiry. */
   CONNECT_PROBE_SHA256?: string;
   CONNECT_PROBE_EXPIRES?: string;

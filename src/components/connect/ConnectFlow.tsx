@@ -9,6 +9,7 @@ import { Button } from "../ui/Button";
 import { toast } from "../ui/Toast";
 import { activationMessage, whatsappLink, VAULT_ITEM_NAME, GUIDE_PATH } from "@/lib/connect/activation";
 import { USER_CLARIFICATIONS } from "@/lib/connect/guidance";
+import OneClickConnect from "./OneClickConnect";
 
 export type ConnStatus = "waiting" | "verified" | "expired" | "revoked";
 type State = { status: ConnStatus; lastUsedAt: string | null; createdAt: string; missingScope: string | null };
@@ -258,14 +259,13 @@ export default function ConnectFlow({
     <section className="mb-5 rounded-card bg-surface p-4 shadow-lift">
       {!hideTitle && <h2 className="mb-1 text-lg font-bold">{hasVerified ? "Instinct מחוברת ל-FitPilot" : "חיבור Instinct ל-FitPilot"}</h2>}
       <p className="mb-4 text-sm text-muted">
-        Instinct תוכל לראות את הנתונים שלך ולהציע רישומים. שום דבר לא נשמר עד שתאשרו אותו כאן. כשתי דקות, ופעולה ידנית אחת: שמירת מפתח ב-Vault.
+        Instinct תוכל לראות את הנתונים שלך ולהציע רישומים. שום דבר לא נשמר עד שתאשרו אותו כאן, ואפשר לנתק בלחיצה אחת בכל רגע.
       </p>
       <ul className="mb-4 list-disc space-y-1 ps-5 text-xs text-muted" data-testid="connect-clarifications">
         {USER_CLARIFICATIONS.map((c) => <li key={c}>{c}</li>)}
       </ul>
-      <Button onClick={create} disabled={busy} className="w-full" data-testid="connect-instinct">
-        <KeyRound size={18} /> {hasVerified ? "חיבור Instinct נוסף" : "חיבור Instinct"}
-      </Button>
+      {/* Main path: one click, no key to copy. The manual key stays under "advanced" for experienced users. */}
+      <OneClickConnect name={presetName?.trim() || DEFAULT_NAME} onChanged={onChanged} />
       {!hasVerified && (
         <p className="mt-3 text-center text-sm">
           <Link href="/" className="text-muted underline" data-testid="connect-skip">
@@ -276,10 +276,11 @@ export default function ConnectFlow({
       )}
 
       <button onClick={() => setAdvanced((v) => !v)} aria-expanded={advanced} className="mt-3 flex items-center gap-1 text-sm text-muted">
-        <ChevronDown size={16} className={advanced ? "rotate-180" : ""} /> אפשרויות מתקדמות
+        <ChevronDown size={16} className={advanced ? "rotate-180" : ""} /> מתקדם: מפתח ידני
       </button>
       {advanced && (
         <div className="mt-3 space-y-4" data-testid="connect-advanced">
+          <p className="text-xs text-muted">למשתמשים מתקדמים ולעוזרות אחרות: יוצרים מפתח, שומרים אותו בעצמכם ב-Vault של העוזרת, ובוחרים הרשאות ותוקף. זה אותו סוג חיבור, עם אותו ניתוק ואותו תיעוד.</p>
           <label className="block">
             <span className="mb-1 block text-sm font-medium">שם החיבור (למשל לעוזרת אחרת)</span>
             <input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} placeholder={DEFAULT_NAME} className="h-12 w-full rounded-[14px] border border-line bg-paper px-3" />
@@ -312,6 +313,9 @@ export default function ConnectFlow({
             עוזרת אחרת: החיבור מתאים לעוזרת ששומרת סודות בצורה מאובטחת ושולחת בקשות HTTPS עם כותרת Authorization. אין התחייבות לתאימות עם כל ספק.{" "}
             <Link href={GUIDE_PATH} className="text-coral-strong underline">מדריך טכני</Link>
           </p>
+          <Button onClick={create} disabled={busy} variant="secondary" className="w-full" data-testid="connect-instinct">
+            <KeyRound size={18} /> יצירת מפתח ידני
+          </Button>
         </div>
       )}
     </section>

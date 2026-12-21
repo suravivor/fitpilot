@@ -85,17 +85,17 @@ describe("1. approve/reject: same-origin only", () => {
 });
 
 describe("2. OpenAPI operationId", () => {
-  it("every operation has a unique operationId equal to the tool name (probe = 'probe')", () => {
+  it("every operation has a unique operationId equal to the tool name (probe = 'probe', pair = 'pair')", () => {
     const doc = openApiDocument(APP) as { paths: Record<string, Record<string, { operationId?: string }>> };
     const ids: string[] = [];
     for (const [p, item] of Object.entries(doc.paths)) {
       for (const op of Object.values(item)) {
         expect(op.operationId).toBeTruthy();
-        expect(op.operationId).toBe(p.endsWith("/probe") ? "probe" : p.split("/tools/")[1]);
+        expect(op.operationId).toBe(p.endsWith("/probe") ? "probe" : p.endsWith("/pair") ? "pair" : p.split("/tools/")[1]);
         ids.push(op.operationId!);
       }
     }
     expect(new Set(ids).size).toBe(ids.length);
-    expect(ids.length).toBe(31); // + get_delivery_preferences (scheduled pull)
+    expect(ids.length).toBe(32); // + get_delivery_preferences (scheduled pull) + pair (one-click connection)
   });
 });

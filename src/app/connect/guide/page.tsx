@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { ALL_READ_TOOLS, PROPOSE_TOOLS, REPORT_TOOLS } from "@/lib/connect/registry";
 import { ALL_SCOPES, SCOPE_LABELS } from "@/lib/connect/scopes";
-import { VAULT_ITEM_NAME } from "@/lib/connect/activation";
+import { ASSISTANT_USER_AGENT, PAIR_PATH, VAULT_ITEM_NAME } from "@/lib/connect/activation";
 import { ASSISTANT_RULES, BRIEFING_VERSION, USER_CLARIFICATIONS } from "@/lib/connect/guidance";
 
 export const runtime = "edge";
@@ -42,7 +42,27 @@ export default function GuidePage() {
         {ASSISTANT_RULES.map((r) => <li key={r}>{r}</li>)}
       </ol>
 
-      <h2 className={h2}>1. שמירת המפתח</h2>
+      <h2 id="pair" className={h2}>0. חיבור בלחיצה אחת (קוד חד-פעמי)</h2>
+      <p className="mt-2">
+        המשתמש לוחץ &quot;חיבור בלחיצה אחת&quot; ב-FitPilot ושולח לעוזרת הודעה עם קוד חד-פעמי. הקוד הוא לא מפתח: הוא בתוקף 10 דקות ועובד פעם אחת בלבד. העוזרת מחליפה אותו במפתח בקריאה אחת:
+      </p>
+      <code className={code}>{`POST ${PAIR_PATH}
+Content-Type: application/json
+User-Agent: ${ASSISTANT_USER_AGENT}
+
+{"code":"XXXX-XXXX"}`}</code>
+      <ul className="mt-2 list-disc space-y-1 ps-5">
+        <li>
+          התשובה (201) מכילה את המפתח פעם אחת בלבד. העוזרת שומרת אותו ב-Vault בפריט בשם <b className="ltr">{VAULT_ITEM_NAME}</b>, ולא כותבת אותו בצ&apos;אט.
+        </li>
+        <li>תשובה 400 זהה לקוד שגוי, שפג, שבוטל או שכבר שימש: מבקשים מהמשתמש ללחוץ שוב על החיבור.</li>
+        <li>
+          כדאי לשלוח תמיד User-Agent מזהה (למשל <span className="ltr">{ASSISTANT_USER_AGENT}</span>): Cloudflare עלולה לחסום User-Agent ברירת מחדל של סקריפט (שגיאה 1010) לפני שהבקשה מגיעה ל-FitPilot.
+        </li>
+        <li>אחרי השמירה: קוראים ל-get_briefing. החיבור הזה זהה לחיבור במפתח ידני: אותן הרשאות, אותו ניתוק ואותו תיעוד.</li>
+      </ul>
+
+      <h2 className={h2}>1. שמירת המפתח (מפתח ידני, למתקדמים)</h2>
       <ul className="mt-2 list-disc space-y-1 ps-5">
         <li>
           את המפתח שומרים ב-Vault של העוזרת, בפריט בשם <b className="ltr">{VAULT_ITEM_NAME}</b>, ומפעילים את הרשאת השימוש בפריט.

@@ -20,7 +20,7 @@ export default async function ConnectPage() {
         <Pilot size={52} mood="happy" />
         <div>
           <h1 className="text-[24px] font-extrabold leading-tight">חיבור Instinct ל-FitPilot</h1>
-          <p className="text-sm text-muted">כשתי דקות, פעולה ידנית אחת. המאמן של FitPilot עובד במלואו גם בלי Instinct.</p>
+          <p className="text-sm text-muted">לחיצה אחת, פחות מדקה, בלי מפתחות. המאמן של FitPilot עובד במלואו גם בלי Instinct.</p>
         </div>
       </header>
 

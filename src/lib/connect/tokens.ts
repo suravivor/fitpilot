@@ -53,9 +53,18 @@ export interface TokenSummary {
   status: ConnectionStatus;
   /** Scope the assistant was refused (403) since the last successful use, if recorded. */
   missingScope: Scope | null;
+  /** How it was made; rows from before migration 0017 are "manual". */
+  channel: ConnectionChannel;
 }
 
-export async function createToken(db: D1Database, userId: string, name: string, scopes: Scope[], days: number, now = new Date()) {
+/** How a connection was made. All channels produce the same kind of connection (this one function). */
+export type ConnectionChannel = "manual" | "pairing" | "oauth";
+
+/**
+ * THE single place that issues an assistant connection, for every channel (manual key, one-click pairing,
+ * and later OAuth/MCP): same table, same scopes model, same limit, same revoke, same audit trail.
+ */
+export async function createToken(db: D1Database, userId: string, name: string, scopes: Scope[], days: number, now = new Date(), channel: ConnectionChannel = "manual") {
   const active = await db
     .prepare(`SELECT COUNT(*) AS n FROM assistant_tokens WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?`)
     .bind(userId, now.toISOString())
@@ -65,8 +74,8 @@ export async function createToken(db: D1Database, userId: string, name: string, 
   const id = newId("atk");
   const expires = new Date(now.getTime() + days * 86400_000).toISOString();
   await db
-    .prepare(`INSERT INTO assistant_tokens (id, user_id, name, token_hash, prefix, scopes, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-    .bind(id, userId, name, await sha256Hex(token), prefix, JSON.stringify([...new Set(scopes)]), expires, now.toISOString())
+    .prepare(`INSERT INTO assistant_tokens (id, user_id, name, token_hash, prefix, scopes, expires_at, created_at, channel) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(id, userId, name, await sha256Hex(token), prefix, JSON.stringify([...new Set(scopes)]), expires, now.toISOString(), channel)
     .run();
   // The plain key exists only in this return value; it is shown once and never stored.
   return { ok: true as const, id, token, prefix, expiresAt: expires };
@@ -75,11 +84,11 @@ export async function createToken(db: D1Database, userId: string, name: string, 
 export async function listTokens(db: D1Database, userId: string, now = new Date()): Promise<TokenSummary[]> {
   const { results } = await db
     .prepare(
-      `SELECT t.id, t.name, t.prefix, t.scopes, t.created_at, t.expires_at, t.last_used_at, t.revoked_at, ${SCOPE_ERROR_SQL}
+      `SELECT t.id, t.name, t.prefix, t.scopes, t.created_at, t.expires_at, t.last_used_at, t.revoked_at, t.channel, ${SCOPE_ERROR_SQL}
          FROM assistant_tokens t WHERE t.user_id = ? ORDER BY t.created_at DESC LIMIT 50`
     )
     .bind(userId)
-    .all<{ id: string; name: string; prefix: string; scopes: string; created_at: string; expires_at: string; last_used_at: string | null; revoked_at: string | null; scope_error: string | null }>();
+    .all<{ id: string; name: string; prefix: string; scopes: string; created_at: string; expires_at: string; last_used_at: string | null; revoked_at: string | null; scope_error: string | null; channel: string | null }>();
   return (results ?? []).map((r) => ({
     id: r.id,
     name: r.name,
@@ -91,6 +100,7 @@ export async function listTokens(db: D1Database, userId: string, now = new Date(
     revokedAt: r.revoked_at,
     status: connectionStatus(r, now),
     missingScope: stillMissing(parseScopes(r.scopes), scopeFromDetail(r.scope_error)),
+    channel: r.channel === "pairing" || r.channel === "oauth" ? r.channel : "manual",
   }));
 }
 

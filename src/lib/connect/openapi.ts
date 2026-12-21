@@ -47,6 +47,21 @@ const errors = {
 
 export function openApiDocument(baseUrl: string) {
   const paths: Json = {
+    "/api/connect/v1/pair": {
+      post: {
+        operationId: "pair",
+        summary:
+          "One-click connection: exchange the ONE-TIME code the user sent you (valid 10 minutes, single use) for an assistant key. No Authorization header. Keep the returned key only in your secure Vault item 'FitPilot' (never in chat), send it as Authorization: Bearer on every tool call, and send a User-Agent such as FitPilot-Assistant/1.0.",
+        security: [],
+        requestBody: { required: true, content: { "application/json": { schema: { type: "object", properties: { code: { type: "string", example: "K7M4-QX9P" } }, required: ["code"] } } } },
+        responses: {
+          "201": { description: "Key issued (shown once)", content: { "application/json": { example: { ok: true, data: { token: "fpc_…", tokenType: "Bearer", expiresAt: "2027-03-21T06:00:00.000Z", scopes: ["read:today"], connectionName: "Instinct" } } } } },
+          "400": { description: "Wrong, expired, cancelled or already used code (always the same response).", content: { "application/json": { schema: err } } },
+          "409": { description: "The user already has 10 active connections.", content: { "application/json": { schema: err } } },
+          "429": { description: "Too many failed codes from this address; wait 15 minutes.", content: { "application/json": { schema: err } } },
+        },
+      },
+    },
     "/api/connect/v1/probe": {
       get: {
         operationId: "probe",
