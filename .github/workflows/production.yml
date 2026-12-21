@@ -73,7 +73,7 @@ jobs:
             const rows = JSON.parse(require("fs").readFileSync("migrations-before.json","utf8"))[0].results.map(r => r.name);
             const want = require("fs").readdirSync("migrations").filter(f => f.endsWith(".sql")).sort();
             // Production is known to be at 0001–0016 (hybridfix-202612191015). Accept only an exact prefix of the
-            // repo's ordered list of at least 16 files; anything else (unknown, missing or reordered) → STOP.
+            // ordered repo list of at least 16 files; anything else (unknown, missing or reordered) → STOP.
             const isPrefix = rows.length >= 16 && rows.length <= want.length && rows.every((n, i) => n === want[i]);
             console.log("applied:", rows.join(", "));
             console.log("pending:", want.slice(rows.length).join(", ") || "(none)");
