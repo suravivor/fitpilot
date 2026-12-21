@@ -1,0 +1,31 @@
+# Live checks, run from GitHub because the operator only has a browser.
+# Lives ONLY on branch ci/checks (never on main / free-compat); runs only on push to that branch.
+#   commit message contains [preview-e2e] → one-click connection end-to-end on the isolated Preview
+#     (creates one test user in the isolated Preview DB only)
+#   commit message contains [prod-smoke]  → Production read-only checks (no account, no POST, no writes)
+# No secrets are used by this workflow.
+name: Live checks (ci/checks)
+on:
+  push:
+    branches: [ci/checks]
+permissions:
+  contents: read
+jobs:
+  preview-e2e:
+    if: contains(github.event.head_commit.message, '[preview-e2e]')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: One-click connection end-to-end on https://free-compat.fitpilot.pages.dev
+        env:
+          EXPECT_BUILD: oneclick-202612210730
+        run: bash ci/preview-e2e.sh
+  prod-smoke:
+    if: contains(github.event.head_commit.message, '[prod-smoke]')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Production read-only checks
+        env:
+          EXPECT_BUILD: oneclick-202612210730
+        run: bash ci/prod-smoke.sh

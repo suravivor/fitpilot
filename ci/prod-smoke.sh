@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Production READ-ONLY checks after the deploy: no account, no sign-in, no POST — nothing is written.
+set -u
+B="https://fitpilot.pages.dev"; EXPECT="${EXPECT_BUILD:?}"; UA="FitPilot-Assistant/1.0"; pass=0; fail=0
+ok(){ if [ "$2" = "$3" ]; then echo "PASS  $1  [$3]"; pass=$((pass+1)); else echo "FAIL  $1  — expected [$2], got [$3]"; fail=$((fail+1)); fi; }
+jv(){ node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const o=JSON.parse(s);const v=process.argv[1].split(".").reduce((a,k)=>a==null?a:a[k],o);console.log(v===undefined?"":typeof v==="object"?JSON.stringify(v):v)}catch{console.log("")}})' "$1"; }
+H=$(curl -s -A "$UA" "$B/api/health"); echo "health: $H"
+ok "Production build" "$EXPECT" "$(echo "$H" | jv build)"
+ok "Production ready" "true" "$(echo "$H" | jv ready)"
+ok "x-fitpilot-build header on /" "$EXPECT" "$(curl -s -o /dev/null -D - -A "$UA" "$B/" | tr -d '\r' | awk -F': ' 'tolower($1)=="x-fitpilot-build"{print $2}')"
+G=$(curl -s -A "$UA" "$B/connect/guide")
+ok "guide has the one-click section (#pair)" "yes" "$(echo "$G" | grep -q 'id="pair"' && echo yes || echo no)"
+ok "guide names the exchange endpoint" "yes" "$(echo "$G" | grep -q '/api/connect/v1/pair' && echo yes || echo no)"
+O=$(curl -s -A "$UA" "$B/api/connect/v1/openapi")
+ok "OpenAPI documents POST /api/connect/v1/pair" "pair" "$(echo "$O" | jv 'paths./api/connect/v1/pair.post.operationId' 2>/dev/null)"
+ok "exchange endpoint exists (GET → 405, POST only)" "405" "$(curl -s -o /dev/null -w '%{http_code}' -A "$UA" "$B/api/connect/v1/pair")"
+C=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -A "$UA" "$B/connect")
+ok "/connect requires sign-in (redirect, not 404/500)" "yes" "$(echo "$C" | grep -qE '^30[0-9] ' && echo yes || echo no)"; echo "  /connect → $C"
+echo "RESULT: $pass passed, $fail failed"; [ "$fail" = 0 ]
