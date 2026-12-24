@@ -10,6 +10,7 @@ import type { Snapshot } from "./snapshot";
 import { weeklyRate } from "./weight";
 import { addDays, daysBetween } from "../time";
 import { ACTIVITY_FACTORS, mifflinBmr } from "../nutrition";
+import { PHASE_LABEL, phaseRate, type PhaseInfo } from "./phases";
 
 export interface CheckinAnalysis {
   from: string;
@@ -24,6 +25,11 @@ export interface CheckinAnalysis {
   quality: "good" | "partial" | "insufficient";
   qualityNotes: string[];
   expenditure: { estimate: number | null; formula: number | null; method: "data" | "blend" | "formula" | "none" };
+  /** An honest band around the estimate: narrower with more real data (formula ±10%, partial ±8%, good data ±5%). */
+  expenditureRange: { low: number; high: number } | null;
+  phase: PhaseInfo | null;
+  /** The limits the engine works within, and which of them shaped this week's proposal. */
+  bounds: { floor: number | null; maxWeeklyChangeKcal: number; maxLossPctPerWeek: number; applied: Array<"floor" | "max_weekly_change" | "max_loss_rate"> };
   targetRateKgPerWeek: number;
   pace: "on_track" | "too_fast" | "too_slow" | "unknown";
   current: { calories: number; protein: number; carbs: number; fat: number } | null;
@@ -61,7 +67,9 @@ function macrosFor(calories: number, proteinG: number, weightKg: number | null) 
   return { calories, protein: proteinG, carbs, fat };
 }
 
-export function analyzeWeek(s: Snapshot): CheckinAnalysis {
+export const MAX_LOSS_PCT_PER_WEEK = 1;
+
+export function analyzeWeek(s: Snapshot, phase: PhaseInfo | null = null): CheckinAnalysis {
   const L = (he: string, en: string) => (s.locale === "he" ? he : en);
   const to = s.today;
   const from = addDays(to, -6);
@@ -114,7 +122,13 @@ export function analyzeWeek(s: Snapshot): CheckinAnalysis {
     method = "formula";
   }
 
-  const targetRate = targetRateFor(s.goal?.goal_type, weightNow);
+  // The phase the user chose (or the one that follows their goal) decides the pace; loss never faster than 1%/week.
+  const maxLoss = -Math.round((weightNow ?? 75) * (MAX_LOSS_PCT_PER_WEEK / 100) * 100) / 100;
+  const targetRate = Math.max(maxLoss, phase ? phaseRate(phase.phase, weightNow) : targetRateFor(s.goal?.goal_type, weightNow));
+  const band = method === "formula" ? 0.1 : quality === "good" ? 0.05 : 0.08;
+  const expenditureRange = estimate != null ? { low: Math.round((estimate * (1 - band)) / 10) * 10, high: Math.round((estimate * (1 + band)) / 10) * 10 } : null;
+  const applied: CheckinAnalysis["bounds"]["applied"] = [];
+  const floorNow = safetyFloor(s.profile.sex, bmr);
   let pace: CheckinAnalysis["pace"] = "unknown";
   if (rate) {
     const tol = Math.max(0.15, Math.abs(targetRate) * 0.4);
@@ -140,9 +154,17 @@ export function analyzeWeek(s: Snapshot): CheckinAnalysis {
     reason = L("הקצב מתאים למטרה. אין סיבה לשנות משהו שעובד.", "Your pace matches your goal. No reason to change what works.");
   } else {
     const ideal = Math.round((estimate + (targetRate * KCAL_PER_KG) / 7) / 10) * 10;
-    const floor = safetyFloor(s.profile.sex, bmr);
+    const floor = floorNow;
     let next = Math.max(current.calories - MAX_WEEKLY_CHANGE, Math.min(current.calories + MAX_WEEKLY_CHANGE, ideal));
+    if (next !== ideal) applied.push("max_weekly_change");
+    if (next < floor) applied.push("floor");
     next = Math.max(floor, next);
+    // Never plan a loss faster than 1% of body weight a week.
+    const minForRate = Math.ceil((estimate + (maxLoss * KCAL_PER_KG) / 7) / 10) * 10;
+    if (next < minForRate) {
+      next = minForRate;
+      applied.push("max_loss_rate");
+    }
     if (Math.abs(next - current.calories) >= 100) {
       proposal = macrosFor(next, current.protein, weightNow);
       const dir = next < current.calories;
@@ -152,6 +174,10 @@ export function analyzeWeek(s: Snapshot): CheckinAnalysis {
       );
       if (next === floor && ideal < floor)
         reason += L(" לא אמליץ על פחות מזה — זה הגבול הבטיחותי שלך.", " I won't suggest less than this — it's your safety floor.");
+      if (applied.includes("max_weekly_change"))
+        reason += L(` השינוי מוגבל ל-${MAX_WEEKLY_CHANGE} קלוריות בשבוע, כדי שיהיה קל להתרגל.`, ` Changes are capped at ${MAX_WEEKLY_CHANGE} kcal a week.`);
+      if (applied.includes("max_loss_rate"))
+        reason += L(" לא אתכנן ירידה מהירה מ-1% ממשקל הגוף בשבוע.", " I won't plan a loss faster than 1% of body weight a week.");
       const newRate = Math.round(((next - estimate) * 7) / KCAL_PER_KG * 100) / 100;
       expected = L(
         `צפי: כ-${newRate > 0 ? "+" : ""}${newRate} ק"ג לשבוע במגמה, אם התיעוד יישאר דומה. נבדוק שוב בעוד שבוע.`,
@@ -166,6 +192,8 @@ export function analyzeWeek(s: Snapshot): CheckinAnalysis {
   summary.push(L(`תיעדת ${week.length} מתוך 7 ימים${avgCalories ? `, בממוצע ${avgCalories} קלוריות` : ""}${avgProtein ? ` ו-${avgProtein} גרם חלבון` : ""}.`, `You logged ${week.length} of 7 days${avgCalories ? `, averaging ${avgCalories} kcal` : ""}${avgProtein ? ` and ${avgProtein} g protein` : ""}.`));
   summary.push(L(`${s.workoutsThisWeek} אימונים השבוע${s.trainingDaysPerWeek ? ` מתוך ${s.trainingDaysPerWeek} מתוכננים` : ""}.`, `${s.workoutsThisWeek} workouts this week${s.trainingDaysPerWeek ? ` of ${s.trainingDaysPerWeek} planned` : ""}.`));
   if (rate) summary.push(L(`מגמת המשקל: ${rate.kgPerWeek > 0 ? "+" : ""}${rate.kgPerWeek} ק"ג לשבוע.`, `Weight trend: ${rate.kgPerWeek > 0 ? "+" : ""}${rate.kgPerWeek} kg/week.`));
+  if (phase) summary.push(L(`שלב: ${PHASE_LABEL[phase.phase].he}${phase.endsAt ? ` (עד ${phase.endsAt})` : ""} — קצב יעד ${targetRate > 0 ? "+" : ""}${targetRate} ק"ג לשבוע.`, `Phase: ${PHASE_LABEL[phase.phase].en} — target ${targetRate > 0 ? "+" : ""}${targetRate} kg/week.`));
+  if (expenditureRange) summary.push(L(`הוצאה קלורית משוערת: ${expenditureRange.low}–${expenditureRange.high} קלוריות ביום (${method === "formula" ? "לפי נוסחה בלבד" : method === "data" ? "לפי הנתונים שלך" : "שילוב של הנתונים שלך ונוסחה"}).`, `Estimated expenditure: ${expenditureRange.low}–${expenditureRange.high} kcal/day.`));
 
   return {
     from,
@@ -180,6 +208,9 @@ export function analyzeWeek(s: Snapshot): CheckinAnalysis {
     quality,
     qualityNotes: notes,
     expenditure: { estimate, formula, method },
+    expenditureRange,
+    phase,
+    bounds: { floor: current ? floorNow : null, maxWeeklyChangeKcal: MAX_WEEKLY_CHANGE, maxLossPctPerWeek: MAX_LOSS_PCT_PER_WEEK, applied },
     targetRateKgPerWeek: targetRate,
     pace,
     current,

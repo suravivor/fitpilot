@@ -28,6 +28,7 @@ export const POST = withViewer(async ({ viewer, req }) => {
     source: "REPORTED",
     confidence: "HIGH",
     approved: true,
+    change: { kind: "user_edit", reason: viewer.locale === "he" ? "עדכנת את היעד בעצמך." : "You edited the target yourself." },
   });
   await writeAudit(db, viewer.userId, "targets_edited_by_user", "nutrition_target", target.id, null, JSON.stringify(b), "user");
   return json({ ok: true, target });

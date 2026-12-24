@@ -100,6 +100,6 @@ describe("2. OpenAPI operationId", () => {
       }
     }
     expect(new Set(ids).size).toBe(ids.length);
-    expect(ids.length).toBe(32); // + get_delivery_preferences (scheduled pull) + pair (one-click connection)
+    expect(ids.length).toBe(33); // + get_delivery_preferences (scheduled pull) + pair (one-click connection) + get_photo_shares (photos sent to the assistant)
   });
 });

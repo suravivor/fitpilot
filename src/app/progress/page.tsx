@@ -15,6 +15,7 @@ import WeightSection from "@/components/progress/WeightSection";
 import MeasurementsSection from "@/components/progress/MeasurementsSection";
 import StrengthSection from "@/components/progress/StrengthSection";
 import ReportTabs from "@/components/progress/ReportTabs";
+import TargetsExplained from "@/components/progress/TargetsExplained";
 
 export const runtime = "edge";
 
@@ -65,6 +66,8 @@ export default async function ProgressPage({ searchParams }: { searchParams: { l
         openLog={searchParams.log === "weight"}
         today={today}
       />
+
+      <TargetsExplained />
 
       <section className="mt-7" aria-label={L(lang, "דוח המאמן", "Coach report")}>
         <div className="mb-2.5 flex items-center gap-2 px-1">

@@ -1,3 +1,4 @@
+import SafetyBanner from "@/components/coach/SafetyBanner";
 import Greeting from "@/components/home/Greeting";
 import Link from "next/link";
 import { Check, ChevronLeft, Dumbbell, Scale, Search, Moon } from "lucide-react";
@@ -58,6 +59,7 @@ export default async function HomePage() {
 
   return (
     <AppShell lang={lang} active="home" unread={unread} fab={{ href: "/log/photo", label: L(lang, "צלם ארוחה", "Snap meal"), icon: "camera" }}>
+      <SafetyBanner />
       <header className="mb-2 flex items-start justify-between gap-3">
         <div>
           <p className="text-sm text-muted">{fmtDate(s.today, lang)}</p>

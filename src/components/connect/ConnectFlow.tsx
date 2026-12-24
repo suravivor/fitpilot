@@ -281,6 +281,9 @@ export default function ConnectFlow({
       {advanced && (
         <div className="mt-3 space-y-4" data-testid="connect-advanced">
           <p className="text-xs text-muted">למשתמשים מתקדמים ולעוזרות אחרות: יוצרים מפתח, שומרים אותו בעצמכם ב-Vault של העוזרת, ובוחרים הרשאות ותוקף. זה אותו סוג חיבור, עם אותו ניתוק ואותו תיעוד.</p>
+          <p className="text-xs text-muted" data-testid="mcp-address">
+            עוזרת שתומכת ב-MCP יכולה להתחבר בלי מפתח: כתובת השרת <span className="ltr font-mono">{typeof window !== "undefined" ? window.location.origin : ""}/api/mcp</span>, והאישור נעשה כאן במסך הסכמה.
+          </p>
           <label className="block">
             <span className="mb-1 block text-sm font-medium">שם החיבור (למשל לעוזרת אחרת)</span>
             <input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} placeholder={DEFAULT_NAME} className="h-12 w-full rounded-[14px] border border-line bg-paper px-3" />

@@ -27,6 +27,7 @@ import { addBodyMeasurement, listWeightEntries } from "@/lib/db";
 import { getHabits } from "@/lib/repo/coach";
 import { FutureDateError, logMeal, logWater, logWeight, logWorkout, workoutSetSchema, type Actor } from "@/lib/logging";
 import { isValidDateStr, localMinutes, todayLocal } from "@/lib/time";
+import { markAnsweredStatement, scaleItems, shareForAnswer } from "./photo-share";
 
 export type ProposalKind = "meal" | "water" | "weight" | "workout" | "edit_entry" | "context";
 export const PROPOSAL_KINDS: ProposalKind[] = ["meal", "water", "weight", "workout", "edit_entry", "context"];
@@ -90,6 +91,8 @@ export const proposalSchemas = {
         items: z.array(proposalMealItem).min(1).max(30),
         note: z.string().trim().max(200).optional(),
         confirmedInChat,
+        // The answer to a meal photo the user sent to this assistant (get_photo_shares). Always pending.
+        photoShareId: z.string().trim().min(3).max(64).optional(),
       })
       .superRefine((v, ctx) => {
         v.items.forEach((it, i) => {
@@ -216,6 +219,7 @@ export async function mealDuplicates(
  */
 export function autoSaveMode(kind: ProposalKind, input: Record<string, unknown>, preview: Record<string, unknown>, duplicates: unknown[]): Exclude<SaveMode, "user_approved" | "auto_policy"> | null {
   if (duplicates.length > 0) return null; // a similar entry exists: replace / merge / add — the user decides
+  if (input.photoShareId) return null; // the answer to a shared photo always comes back as a proposal
   if (kind === "water") return "self_reported";
   if (kind === "weight") return preview.unusualChange ? null : "self_reported";
   if (kind === "meal" || kind === "workout") {
@@ -361,7 +365,18 @@ export async function createProposal(db: D1Database, a: Actor, tokenId: string, 
     .first<ProposalRow>();
   if (existing) return existing.payload_hash === hash ? { kind: "existing", row: existing } : { kind: "conflict" };
 
-  const { preview, duplicates } = await buildPreview(db, a, kind, input, now);
+  // A photo the user shared with this assistant: file it on that photo's day and meal, count only the eaten portion.
+  let share: Awaited<ReturnType<typeof shareForAnswer>> = null;
+  if (kind === "meal" && (input as { photoShareId?: string }).photoShareId) {
+    share = await shareForAnswer(db, a.userId, tokenId, (input as unknown as { photoShareId: string }).photoShareId, now);
+    if (!share) throw new ProposalValidationError("NOT_FOUND", { message: "photoShareId is unknown, expired, already answered, or not shared with you" });
+    const m = input as unknown as ProposalInput<"meal">;
+    input = { ...m, date: share.local_date, mealSlot: (share.meal_slot as MealSlot | null) ?? m.mealSlot, items: scaleItems(m.items, share.portion) } as typeof input;
+  }
+
+  const built = await buildPreview(db, a, kind, input, now);
+  const preview = share ? { ...(built.preview as Record<string, unknown>), photoShare: { serving: share.serving, portion: share.portion } } : built.preview;
+  const duplicates = built.duplicates;
   const id = newId("prp");
   const expires = new Date(now.getTime() + PROPOSAL_TTL_HOURS * 3600_000).toISOString();
   try {
@@ -385,13 +400,15 @@ export async function createProposal(db: D1Database, a: Actor, tokenId: string, 
       if (!same) stmts.push(memoryInsert(db, memId, a.userId, memoryKind(c.type), text, "assistant", meta));
       await db.batch(stmts);
     } else {
-    await db
+    const insert = db
       .prepare(
         `INSERT INTO assistant_proposals (id, user_id, token_id, kind, payload, payload_hash, preview, duplicates, client_request_id, expires_at, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .bind(id, a.userId, tokenId, kind, JSON.stringify(input), hash, JSON.stringify(preview), JSON.stringify(duplicates), input.clientRequestId, expires, now.toISOString())
-      .run();
+      .bind(id, a.userId, tokenId, kind, JSON.stringify(input), hash, JSON.stringify(preview), JSON.stringify(duplicates), input.clientRequestId, expires, now.toISOString());
+    // The proposal and "answered" (image bytes dropped) land together, or not at all.
+    if (share) await db.batch([insert, markAnsweredStatement(db, share.id, id)]);
+    else await insert.run();
     }
   } catch (e) {
     // Two concurrent identical requests: the UNIQUE (token_id, client_request_id) decides.

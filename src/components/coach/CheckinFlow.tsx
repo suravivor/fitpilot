@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import SafetyCard, { type SafetyResponse } from "./SafetyCard";
 import { useRouter } from "next/navigation";
 import { ArrowDown, ArrowUp, Check, Minus } from "lucide-react";
 import { L, type Lang } from "@/lib/i18n-inline";
@@ -38,7 +39,9 @@ function Scale({ label, value, onChange, low, high }: { label: string; value: nu
 
 export default function CheckinFlow({ lang }: { lang: Lang }) {
   const router = useRouter();
-  const [data, setData] = useState<{ analysis: CheckinAnalysis; checkin: unknown; pending: Pending | null; lifeCoach?: LifeCoachState | null; measurements?: { weight: MeasureData["weight"]; waist: MeasureData["waist"] } } | null>(null);
+  const [data, setData] = useState<{ analysis: CheckinAnalysis; checkin: unknown; pending: Pending | null; lifeCoach?: LifeCoachState | null; measurements?: { weight: MeasureData["weight"]; waist: MeasureData["waist"] }; hold?: { level: number; responses: SafetyResponse[] } | null } | null>(null);
+  const [safety, setSafety] = useState<{ level: number; responses: SafetyResponse[]; hideNumbers: boolean } | null>(null);
+  const [rich, setRich] = useState<{ sleepHours: number | null; shortNights: number | null; painOn: boolean; painArea: string; painDays: "1-2" | "3+"; painWorse: boolean; flags: string[] }>({ sleepHours: null, shortNights: null, painOn: false, painArea: "", painDays: "1-2", painWorse: false, flags: [] });
   const [measureClosed, setMeasureClosed] = useState(false);
   const [answers, setAnswers] = useState<{ energy: number | null; hunger: number | null; sleep: number | null; stress: number | null; readiness: number | null; note: string; workoutsNextWeek: number | null }>({ energy: null, hunger: null, sleep: null, stress: null, readiness: null, note: "", workoutsNextWeek: null });
   const [busy, setBusy] = useState(false);
@@ -60,8 +63,18 @@ export default function CheckinFlow({ lang }: { lang: Lang }) {
   async function submit() {
     setBusy(true);
     try {
-      const res = await fetch("/api/coach/checkin", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...answers, note: answers.note || null }) });
+      const body = {
+        ...answers,
+        note: answers.note || null,
+        sleepHours: rich.sleepHours,
+        shortNights: rich.shortNights,
+        pain: rich.painOn && rich.painArea.trim() ? { area: rich.painArea.trim(), days: rich.painDays, worse: rich.painWorse } : null,
+        flags: rich.flags,
+      };
+      const res = await fetch("/api/coach/checkin", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
       if (!res.ok) throw new Error();
+      const out = (await res.json()) as { safety?: { level: number; responses: SafetyResponse[]; hideNumbers: boolean } };
+      setSafety(out.safety && out.safety.level > 0 ? out.safety : null);
       toast(L(lang, "הבדיקה נשמרה", "Check-in saved"));
       await load();
       router.refresh();
@@ -172,6 +185,12 @@ export default function CheckinFlow({ lang }: { lang: Lang }) {
         </section>
       )}
 
+      {safety ? (
+        <SafetyCard level={safety.level} responses={safety.responses} onCleared={() => setSafety(null)} />
+      ) : data.hold ? (
+        <SafetyCard level={data.hold.level} responses={data.hold.responses} onCleared={() => load()} />
+      ) : null}
+
       {resolved && (
         <div className="rounded-card bg-sage-soft p-4 font-medium">
           {resolved === "APPROVED" ? L(lang, "היעדים החדשים פעילים מהיום. נבדוק שוב בעוד שבוע.", "New targets are active from today. We'll re-check next week.") : L(lang, "בסדר גמור — ממשיכים עם היעדים הנוכחיים.", "All good — we'll keep your current targets.")}
@@ -186,6 +205,62 @@ export default function CheckinFlow({ lang }: { lang: Lang }) {
           <Scale label={L(lang, "רעב", "Hunger")} value={answers.hunger} onChange={(v) => setAnswers({ ...answers, hunger: v })} low={L(lang, "כמעט לא", "barely")} high={L(lang, "כל הזמן", "constant")} />
           <Scale label={L(lang, "איכות שינה", "Sleep quality")} value={answers.sleep} onChange={(v) => setAnswers({ ...answers, sleep: v })} low={L(lang, "גרועה", "poor")} high={L(lang, "מצוינת", "great")} />
           <Scale label={L(lang, "סטרס", "Stress")} value={answers.stress} onChange={(v) => setAnswers({ ...answers, stress: v })} low={L(lang, "רגוע", "calm")} high={L(lang, "גבוה", "high")} />
+          <fieldset className="space-y-2" data-testid="rich-sleep">
+            <legend className="font-medium">{L(lang, "שינה השבוע", "Sleep this week")}</legend>
+            <label className="flex items-center justify-between gap-3 text-sm">
+              {L(lang, "בערך כמה שעות בלילה?", "About how many hours a night?")}
+              <input type="number" inputMode="decimal" min={0} max={14} step={0.5} value={rich.sleepHours ?? ""} onChange={(e) => setRich({ ...rich, sleepHours: e.target.value === "" ? null : Number(e.target.value) })} className="h-11 w-20 rounded-[12px] border border-line bg-surface px-2 text-center" data-testid="sleep-hours" />
+            </label>
+            <label className="flex items-center justify-between gap-3 text-sm">
+              {L(lang, "כמה לילות ברצף ישנת פחות מ-5 שעות?", "Nights in a row under 5 hours?")}
+              <input type="number" inputMode="numeric" min={0} max={7} value={rich.shortNights ?? ""} onChange={(e) => setRich({ ...rich, shortNights: e.target.value === "" ? null : Number(e.target.value) })} className="h-11 w-20 rounded-[12px] border border-line bg-surface px-2 text-center" data-testid="short-nights" />
+            </label>
+          </fieldset>
+          <fieldset className="space-y-2" data-testid="rich-pain">
+            <legend className="font-medium">{L(lang, "כאב", "Pain")}</legend>
+            <label className="flex min-h-11 items-center gap-2 text-sm">
+              <input type="checkbox" className="h-5 w-5" checked={rich.painOn} onChange={(e) => setRich({ ...rich, painOn: e.target.checked })} data-testid="pain-on" />
+              {L(lang, "יש כאב שמפריע (מפרק, שריר, גב)", "Pain that bothers me (joint, muscle, back)")}
+            </label>
+            {rich.painOn && (
+              <div className="space-y-2 rounded-[14px] bg-paper p-3 text-sm">
+                <input value={rich.painArea} onChange={(e) => setRich({ ...rich, painArea: e.target.value })} maxLength={40} placeholder={L(lang, "איפה? למשל ברך ימין", "Where? e.g. right knee")} className="h-11 w-full rounded-[12px] border border-line bg-surface px-3" data-testid="pain-area" />
+                <div className="grid grid-cols-2 gap-2">
+                  {(["1-2", "3+"] as const).map((d) => (
+                    <button key={d} type="button" aria-pressed={rich.painDays === d} onClick={() => setRich({ ...rich, painDays: d })} className={`min-h-11 rounded-[12px] font-semibold ${rich.painDays === d ? "bg-ink text-paper" : "bg-surface-2"}`} data-testid={`pain-days-${d}`}>
+                      {d === "1-2" ? L(lang, "יום-יומיים", "1–2 days") : L(lang, "3 ימים ומעלה", "3+ days")}
+                    </button>
+                  ))}
+                </div>
+                <label className="flex min-h-11 items-center gap-2">
+                  <input type="checkbox" className="h-5 w-5" checked={rich.painWorse} onChange={(e) => setRich({ ...rich, painWorse: e.target.checked })} data-testid="pain-worse" />
+                  {L(lang, "הכאב מחמיר", "It's getting worse")}
+                </label>
+              </div>
+            )}
+          </fieldset>
+          <fieldset className="space-y-1" data-testid="rich-flags">
+            <legend className="font-medium">{L(lang, "השבוע קרה אחד מאלה? (אפשר לסמן כמה)", "Did any of these happen this week?")}</legend>
+            {([
+              ["chest_breath_faint", L(lang, "כאב בחזה, קוצר נשימה או עילפון באימון או אחריו", "Chest pain, shortness of breath or fainting")],
+              ["dehydration", L(lang, "סחרחורת חזקה, בלבול או כמעט בלי שתן", "Strong dizziness, confusion or almost no urine")],
+              ["eating_loss_of_control", L(lang, "רעב קיצוני או אכילה שיצאה משליטה, יותר מפעם אחת", "Extreme hunger or eating out of control, more than once")],
+              ["compensating", L(lang, "דילגתי על ארוחות כדי לפצות", "Skipped meals to make up")],
+              ["extreme_fatigue", L(lang, "עייפות קיצונית שלא עוברת", "Extreme fatigue that doesn't pass")],
+              ["cycle_change", L(lang, "שינוי משמעותי במחזור החודשי", "A significant change in my menstrual cycle")],
+            ] as Array<[string, string]>).map(([k, label]) => (
+              <label key={k} className="flex min-h-11 items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="h-5 w-5 shrink-0"
+                  checked={rich.flags.includes(k)}
+                  onChange={(e) => setRich({ ...rich, flags: e.target.checked ? [...rich.flags, k] : rich.flags.filter((f) => f !== k) })}
+                  data-testid={`flag-${k}`}
+                />
+                {label}
+              </label>
+            ))}
+          </fieldset>
           <div>
             <div className="mb-1.5 font-medium">{L(lang, "כמה אימונים מתאים לך בשבוע הבא?", "How many workouts suit you next week?")}</div>
             <div className="grid grid-cols-7 gap-1.5">

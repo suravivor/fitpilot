@@ -7,6 +7,7 @@ import { addScopes, getTokenState, renameToken, revokeToken } from "@/lib/connec
 import { UPGRADE_SCOPES, isScope } from "@/lib/connect/scopes";
 import { audit } from "@/lib/connect/audit";
 import { isSameOrigin } from "@/lib/connect/origin";
+import { cancelSharesForToken } from "@/lib/connect/photo-share";
 
 export const runtime = "edge";
 
@@ -54,6 +55,8 @@ export const DELETE = withViewer<{ id: string }>(async ({ viewer, req, params })
   const db = getDb();
   const ok = await revokeToken(db, viewer.userId, params.id);
   if (!ok) return fail("NOT_FOUND", 404);
+  // Photos waiting for this assistant are no longer reachable; drop their bytes now.
+  await cancelSharesForToken(db, viewer.userId, params.id);
   await audit(db, { userId: viewer.userId, tokenId: params.id, tokenName: null, tool: "revoke_key", kind: "token", status: "ok" });
   return json({ ok: true });
 });

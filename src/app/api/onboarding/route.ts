@@ -85,6 +85,11 @@ export const POST = withViewer(async ({ viewer, req }) => {
     source: "ESTIMATED",
     confidence: "MEDIUM",
     approved: true, // the user sees the explanation and can edit it right after
+    change: {
+      kind: "onboarding",
+      reason: viewer.locale === "he" ? "יעד התחלתי, מחושב מהנתונים שמסרת בפתיחה (גיל, גובה, משקל, פעילות ומטרה). הוא יתעדכן לפי הנתונים האמיתיים שלך אחרי שבועיים של תיעוד ושקילות." : "Starting target from your onboarding answers. It adapts to your real data after two weeks of logging and weigh-ins.",
+      basis: { plan },
+    },
   });
 
   if (d.trainingDaysPerWeek) await setCommitment(db, viewer.userId, "workouts_per_week", d.trainingDaysPerWeek);

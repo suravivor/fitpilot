@@ -358,9 +358,15 @@ export async function setNutritionTarget(
     source?: Provenance;
     confidence?: Confidence;
     approved?: boolean;
+    /** Why it changed, shown to the user (target_changes, migration 0020). Every change is recorded. */
+    change?: { kind: "onboarding" | "weekly_approved" | "user_edit" | "other"; reason: string; basis?: unknown };
   }
 ): Promise<NutritionTarget> {
   const today = localDate(new Date(), DEFAULT_TZ);
+  const previous = await db
+    .prepare(`SELECT calories_kcal, protein_g, carbs_g, fat_g FROM nutrition_targets WHERE user_id = ? AND effective_to IS NULL ORDER BY effective_from DESC LIMIT 1`)
+    .bind(userId)
+    .first<{ calories_kcal: number; protein_g: number; carbs_g: number; fat_g: number }>();
   // Close out any currently-active target instead of overwriting it (§8).
   await db
     .prepare(
@@ -391,6 +397,13 @@ export async function setNutritionTarget(
     .run();
 
   await writeAudit(db, userId, "nutrition_target_changed", "nutrition_target", id, null, JSON.stringify(target));
+  const ch = target.change ?? { kind: "other" as const, reason: "היעד עודכן." };
+  const asJson = (t: { calories_kcal: number; protein_g: number; carbs_g: number; fat_g: number }) =>
+    JSON.stringify({ calories: t.calories_kcal, protein: t.protein_g, carbs: t.carbs_g, fat: t.fat_g });
+  await db
+    .prepare(`INSERT INTO target_changes (id, user_id, target_id, kind, from_json, to_json, reason, basis_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(newId("tch"), userId, id, ch.kind, previous ? asJson(previous) : null, asJson(target), ch.reason.slice(0, 1200), ch.basis ? JSON.stringify(ch.basis).slice(0, 8000) : null, new Date().toISOString())
+    .run();
 
   const row = await db.prepare(`SELECT * FROM nutrition_targets WHERE id = ?`).bind(id).first<NutritionTarget>();
   if (!row) throw new Error("Nutrition target creation failed");
@@ -701,6 +714,7 @@ export async function resolveInsightApproval(
         source: "AI_INFERRED",
         confidence: insight.confidence,
         approved: true,
+        change: { kind: "weekly_approved", reason: insight.body || "אישרת הצעה לשינוי יעד." },
       });
       afterJson = JSON.stringify(nextTarget);
     } else if (action.type === "set_nutrition_targets") {
@@ -711,6 +725,14 @@ export async function resolveInsightApproval(
         return { ok: false, error: "INVALID_ACTION" };
       }
       beforeJson = current ? JSON.stringify(current) : null;
+      const basis = (() => {
+        try {
+          const a = (JSON.parse(insight.data_used ?? "{}") as { analysis?: Record<string, unknown> }).analysis;
+          return a ? { expenditure: a.expenditure, expenditureRange: a.expenditureRange, rateKgPerWeek: a.rateKgPerWeek, targetRateKgPerWeek: a.targetRateKgPerWeek, phase: a.phase, bounds: a.bounds, loggedDays: a.loggedDays } : null;
+        } catch {
+          return null;
+        }
+      })();
       const nextTarget = await setNutritionTarget(db, userId, {
         calories_kcal: Math.round(action.calories_kcal),
         protein_g: Math.round(action.protein_g),
@@ -719,6 +741,7 @@ export async function resolveInsightApproval(
         source: "AI_INFERRED",
         confidence: insight.confidence,
         approved: true,
+        change: { kind: "weekly_approved", reason: insight.body || "אישרת את הצעת הבדיקה השבועית.", basis },
       });
       afterJson = JSON.stringify(nextTarget);
     } else {

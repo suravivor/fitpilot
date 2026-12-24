@@ -94,6 +94,11 @@ export function ProposalPreview({ p }: { p: PreviewProposal }) {
       )}
       {p.kind === "meal" && (
         <>
+          {v.photoShare && (
+            <div className="rounded-[12px] bg-carbs-soft px-3 py-1.5 text-xs" data-testid="photo-share-note">
+              מתמונה ששלחת · {v.photoShare.serving === "shared" ? "מנה למרכז השולחן" : "מנה אישית"} · נספר רק {Number(v.photoShare.portion) >= 0.99 ? "מה שאכלת (הכול)" : Number(v.photoShare.portion) >= 0.49 ? "חצי" : "שליש"}
+            </div>
+          )}
           <div className="font-semibold" data-testid="meal-preview-head">
             {v.mealSlot ? SLOT[v.mealSlot] ?? v.mealSlot : "ארוחה"}
             {v.mealSlot && v.mealSlotInferred ? <span className="text-xs font-normal text-muted"> (לפי שעת הדיווח)</span> : null} · {v.date}

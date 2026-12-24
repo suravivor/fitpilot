@@ -8,6 +8,7 @@
 //  - category toggles (nutrition / workout / check-in reminders)
 //  - at most N pushes per day (default 3), at least 2h apart, 1 per run
 //  - every message/notification has a dedupe key → never sent twice
+import { activeHold } from "./safety";
 import { deliveredByAssistant, deliveredTopicsSince } from "./coordination";
 import { getEnv, getVar } from "../cf";
 import { decideAll, decisionMessage, isMvpCandidate, whyText, type Decision } from "./decide";
@@ -243,6 +244,9 @@ function defaultRunner(): TextRunner | null {
 
 /** Deliver due events. `push=false` → in-app inbox only (e.g. when the user opens the app). */
 export async function deliverDue(db: D1Database, s: Snapshot, x: Extras, opts: { push: boolean }): Promise<RunReport> {
+  // Urgent safety hold (check-in level 3): no reminders, training or deficit nudges until the user says they're OK.
+  const hold = await activeHold(db, s.userId).catch(() => null);
+  if (hold?.level === 3) return { userId: s.userId, generated: [], pushed: [], skipped: [{ key: "all", reason: "safety_hold" }] };
   const report: RunReport = { userId: s.userId, generated: [], pushed: [], skipped: [] };
   if (s.settings.proactive_coaching_enabled !== 1) return report;
 

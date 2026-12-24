@@ -41,13 +41,16 @@ export default function AssistantsPanel({ scopeLabels }: { scopeLabels: Record<s
   // In-app confirmation (window.confirm is silently suppressed by some browsers and in-app webviews).
   const [confirming, setConfirming] = useState<{ id: string; kind: "upgrade" | "revoke" } | null>(null);
   const [result, setResult] = useState<{ id: string; ok: boolean; text: string } | null>(null);
+  const [alwaysPhotos, setAlwaysPhotos] = useState<Set<string>>(new Set());
 
   const load = useCallback(async () => {
-    const [t, p, a] = (await Promise.all([
+    const [t, p, a, ph] = (await Promise.all([
       fetch("/api/connect/manage/tokens").then((r) => r.json()),
       fetch("/api/connect/manage/proposals?status=pending").then((r) => r.json()),
       fetch("/api/connect/manage/actions").then((r) => r.json()),
-    ])) as [{ tokens?: Token[] }, { proposals?: PreviewProposal[] }, { actions?: Action[]; next?: string | null }];
+      fetch("/api/photo-shares/targets").then((r) => (r.ok ? r.json() : { targets: [] })),
+    ])) as [{ tokens?: Token[] }, { proposals?: PreviewProposal[] }, { actions?: Action[]; next?: string | null }, { targets?: Array<{ id: string; always: boolean }> }];
+    setAlwaysPhotos(new Set((ph.targets ?? []).filter((x) => x.always).map((x) => x.id)));
     setTokens(t.tokens ?? []);
     setPending(p.proposals ?? []);
     setActions(a.actions ?? []);
@@ -199,6 +202,21 @@ export default function AssistantsPanel({ scopeLabels }: { scopeLabels: Record<s
                     <span className="block text-xs text-muted">
                       נוצר {dt(t.createdAt)} · תוקף עד {dt(t.expiresAt)} · {t.scopes.length} הרשאות
                     </span>
+                    {alwaysPhotos.has(t.id) && (
+                      <span className="mt-1 flex items-center gap-2 text-xs" data-testid="photos-always">
+                        תמונות ארוחה נשלחות אליה תמיד ·
+                        <button
+                          className="font-medium text-coral-strong underline"
+                          onClick={async () => {
+                            const r = await fetch(`/api/photo-shares/prefs/${encodeURIComponent(t.id)}`, { method: "DELETE" });
+                            if (r.ok) setAlwaysPhotos((x) => new Set([...x].filter((y) => y !== t.id)));
+                          }}
+                          data-testid="photos-always-stop"
+                        >
+                          להפסיק
+                        </button>
+                      </span>
+                    )}
                   </span>
                   <span className="flex shrink-0 flex-col gap-1.5">
                     {(t.status === "waiting" || t.status === "verified") && (

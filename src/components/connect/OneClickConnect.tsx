@@ -8,6 +8,7 @@ import { CheckCircle2, Copy, Loader2, MessageCircle, Unplug, Zap } from "lucide-
 import Link from "next/link";
 import { Button } from "../ui/Button";
 import { toast } from "../ui/Toast";
+import QrCode from "./QrCode";
 
 export type PairingStatus = "pending" | "connected" | "expired" | "cancelled" | "revoked";
 export interface PairingPoll {
@@ -200,8 +201,12 @@ export default function OneClickConnect({ name = "Instinct", onChanged }: { name
         <Loader2 size={16} className="animate-spin" /> ממתין ל-{who} · {mmss(left)}
       </p>
       <details className="rounded-[14px] bg-paper p-3 text-sm">
-        <summary className="cursor-pointer font-medium">העוזרת בצ&apos;אט אחר או במכשיר אחר?</summary>
-        <p className="mt-2">כתבו לה את הקוד החד-פעמי, או העתיקו את ההודעה המלאה:</p>
+        <summary className="cursor-pointer font-medium">על מחשב, או העוזרת במכשיר אחר?</summary>
+        <p className="mt-2">סרקו בטלפון שיש בו WhatsApp — ההודעה תיפתח מוכנה:</p>
+        <div className="my-2 flex justify-center">
+          <QrCode value={`${typeof window !== "undefined" ? window.location.origin : ""}/q#${created.code.replace("-", "")}`} label={`קוד QR לחיבור ${who}`} />
+        </div>
+        <p className="mt-2">או כתבו לה את הקוד החד-פעמי, או העתיקו את ההודעה המלאה:</p>
         <p className="ltr my-2 text-center font-mono text-2xl font-bold tracking-widest" data-testid="oneclick-code">{created.code}</p>
         <Button variant="secondary" size="sm" className="w-full" onClick={() => copy(created.message, "ההודעה הועתקה")}>
           <Copy size={14} /> העתקת ההודעה

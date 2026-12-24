@@ -1,5 +1,6 @@
 // Read tools for assistants. Every tool reuses FitPilot's existing functions
 // (snapshot, plan, analysis, repos) — no parallel calculation logic.
+import { countWaitingForToken, listWaitingForToken } from "./photo-share";
 import { claimEvent, ASSISTANT_LEASE_MIN } from "@/lib/coach/claims";
 import { assistantGuidance, BRIEFING_VERSION } from "./guidance";
 import { learningState, learningSummary, openRecommendations, patterns } from "@/lib/coach/learning";
@@ -10,6 +11,8 @@ import type { ToolCtx } from "./context";
 import type { Scope } from "./scopes";
 import { dailyPlan } from "@/lib/coach/rules";
 import { analyzeWeek } from "@/lib/coach/adaptive";
+import { getPhase } from "@/lib/coach/phases";
+import { recentTargetChanges } from "@/lib/coach/target-changes";
 import { proteinBySlot, SLOT_LABEL_HE, SLOT_ORDER } from "@/lib/food/protein";
 import { dailyWeights, hasTrend, trendSeries, weeklyRate, MIN_TREND_DAYS } from "@/lib/coach/weight";
 import { getDiary, getDailyTotals, totalsOf } from "@/lib/repo/meals";
@@ -493,7 +496,8 @@ const getHabitsTool: ReadTool = {
 
 type WeeklyData = Awaited<ReturnType<typeof weekly>>;
 async function weekly(ctx: ToolCtx) {
-  const a = analyzeWeek(await ctx.snapshot());
+  const snap = await ctx.snapshot();
+  const a = analyzeWeek(snap, await getPhase(ctx.db, ctx.viewer.userId, snap.today, snap.goal?.goal_type));
   return {
     from: a.from,
     to: a.to,
@@ -506,6 +510,12 @@ async function weekly(ctx: ToolCtx) {
     pace: a.pace,
     dataQuality: a.quality,
     summary: a.summary,
+    phase: a.phase?.phase ?? null,
+    expenditureRange: a.expenditureRange,
+    targetRateKgPerWeek: a.targetRateKgPerWeek,
+    bounds: a.bounds,
+    // Every past change of the target, with the reason the user saw (newest first).
+    targetChanges: await recentTargetChanges(ctx.db, ctx.viewer.userId, 5),
     suggestion: a.proposal ? { calories: a.proposal.calories, protein: a.proposal.protein, reason: a.reason, howToApply: "Only the user can apply it, in FitPilot's weekly check-in." } : null,
   };
 }
@@ -584,6 +594,8 @@ async function briefing(ctx: ToolCtx, kind: "morning" | "evening" | "weekly") {
     learning: learningSummary(await learningState(ctx.db, ctx.viewer.userId, s.today), await patterns(ctx.db, s)),
     // Personal context the coach is using right now (in effect today), with who let it in.
     activeContexts: activeContextsBrief(s.memory),
+    // Meal photos the user chose to send YOU (consent given in FitPilot), waiting for your estimate.
+    photoShares: { waiting: await countWaitingForToken(ctx.db, ctx.viewer.userId, ctx.token.id, ctx.now) },
     // What happened to the coach's recent decisions: sent → read → answered → done (measured) — never "thanks".
     recentOutcomes: (await decisionOutcomes(ctx.db, ctx.viewer.userId, sqlTime(new Date(ctx.now.getTime() - 7 * 86400_000)))).slice(0, 10),
     // Kept for assistants built against briefing v1 (same rules, older wording).
@@ -617,6 +629,34 @@ const getBriefing: ReadTool = {
             : "",
       d.week ? [`סיכום שבועי:`, ...d.week.summary].join("\n") : "",
     ].filter(Boolean).join("\n")) as (d: never) => string,
+};
+
+const getPhotoShares: ReadTool = {
+  name: "get_photo_shares",
+  scope: "read:nutrition",
+  method: "GET",
+  summary:
+    "Meal photos the user sent YOU from FitPilot (they consented in the app). For each: download imageUrl with your key (Authorization: Bearer), estimate the WHOLE plate you see, and answer with propose_meal including photoShareId, items with origin photo_estimate and a confidence. FitPilot files it on the photo's day and meal, counts only the portion the user ate (serving/portion below), and always shows it to the user for approval. Images are deleted after your answer or after 48 hours.",
+  input: z.object({}),
+  async run(ctx) {
+    const base = "/api/connect/v1/photos/";
+    const rows = await listWaitingForToken(ctx.db, ctx.viewer.userId, ctx.token.id, ctx.now);
+    return {
+      shares: rows.map((r) => ({
+        photoShareId: r.id,
+        date: r.local_date,
+        mealSlot: r.meal_slot,
+        serving: r.serving,
+        portionEaten: Math.round(r.portion * 1000) / 1000,
+        imageUrl: `${base}${r.id}`,
+        expiresAt: r.expires_at,
+      })),
+    };
+  },
+  text: ((d: { shares: Array<{ photoShareId: string; date: string; mealSlot: string | null; serving: string; portionEaten: number }> }) =>
+    d.shares.length
+      ? d.shares.map((x) => `${x.photoShareId}: ${x.date} ${x.mealSlot ?? ""} · ${x.serving === "shared" ? "מנה למרכז השולחן" : "מנה אישית"} · אכל/ה ${x.portionEaten === 1 ? "הכול" : x.portionEaten === 0.5 ? "חצי" : "שליש"}`).join("\n")
+      : "אין תמונות שממתינות לך.") as (d: never) => string,
 };
 
 const getCoachInbox: ReadTool = {
@@ -701,6 +741,7 @@ export const READ_TOOLS: ReadTool[] = [
   getProfile,
   getToday,
   getBriefing,
+  getPhotoShares,
   getMeals,
   getTargets,
   getNutritionReview,

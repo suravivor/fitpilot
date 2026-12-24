@@ -10,6 +10,9 @@ import { Button, ButtonLink } from "../ui/Button";
 import { toast } from "../ui/Toast";
 import { useConfirm } from "../ui/useConfirm";
 import MealReview, { type Analysis, type ReviewSubmitItem } from "./MealReview";
+import { photoConsent } from "@/lib/connect/consent-text";
+
+type Target = { id: string; name: string; always: boolean };
 import { slotNow, type Slot } from "./types";
 
 type Stage =
@@ -76,6 +79,22 @@ export default function PhotoFlow({ lang, slot }: { lang: Lang; slot: Slot | nul
   const [listening, setListening] = useState(false);
   const [serving, setServing] = useState<Serving>("personal");
   const [portion, setPortion] = useState(1);
+  // Send to the connected assistant: only with explicit consent (the sheet) or a standing "always".
+  const [targets, setTargets] = useState<Target[]>([]);
+  const [share, setShare] = useState<{ tokenId: string; consent: "once" | "always" | null } | null>(null);
+  const [consentFor, setConsentFor] = useState<string | null>(null);
+  useEffect(() => {
+    fetch("/api/photo-shares/targets", { cache: "no-store" })
+      .then((r) => (r.ok ? (r.json() as Promise<{ targets?: Target[] }>) : { targets: [] as Target[] }))
+      .then((d: { targets?: Target[] }) => {
+        const t = d.targets ?? [];
+        setTargets(t);
+        const always = t.find((x) => x.always);
+        if (always) setShare({ tokenId: always.id, consent: null });
+      })
+      .catch(() => {});
+  }, []);
+  const shareTarget = share ? targets.find((t) => t.id === share.tokenId) ?? null : null;
   const initialSlot = slot ?? slotNow();
 
   useEffect(() => {
@@ -115,6 +134,20 @@ export default function PhotoFlow({ lang, slot }: { lang: Lang; slot: Slot | nul
       const blob = await processImage(imgRef.current, rotation, zoom);
       if (processedUrl) URL.revokeObjectURL(processedUrl);
       setProcessedUrl(URL.createObjectURL(blob));
+      if (share) {
+        // Sent alongside the in-app estimate; the assistant's answer comes back later as a proposal to approve.
+        const sf = new FormData();
+        sf.append("photo", blob, "meal.jpg");
+        sf.append("tokenId", share.tokenId);
+        sf.append("mealSlot", initialSlot);
+        sf.append("serving", serving);
+        sf.append("portion", String(portion));
+        if (share.consent) sf.append("consent", share.consent);
+        fetch("/api/photo-shares", { method: "POST", body: sf })
+          .then((r) => toast(r.ok ? L(lang, `נשלח ל${shareTarget?.name ?? "עוזרת"}. ההצעה שלה תגיע לאישורך.`, "Sent to your assistant.") : L(lang, "השליחה לעוזרת נכשלה. ההערכה כאן ממשיכה כרגיל.", "Couldn't send to the assistant."), r.ok ? undefined : "error"))
+          .catch(() => {});
+        if (share.consent === "once") setShare(null); // "once" means this photo only
+      }
       const fd = new FormData();
       fd.append("photo", blob, "meal.jpg");
       fd.append("serving", serving);
@@ -298,6 +331,25 @@ export default function PhotoFlow({ lang, slot }: { lang: Lang; slot: Slot | nul
             </div>
             <p className="mt-2 text-xs text-muted">{L(lang, "ההערכה תחושב רק לפי מה שאכלת. אפשר לתקן כל רכיב אחר כך.", "The estimate counts only what you ate. You can adjust every item next.")}</p>
           </fieldset>
+          {targets.length > 0 && (
+            <label className="flex min-h-14 items-center justify-between gap-3 rounded-[14px] border border-line bg-surface px-4" data-testid="share-toggle">
+              <span className="text-[15px] font-medium">
+                {L(lang, `לשלוח גם ל${shareTarget?.name ?? targets[0].name} לבדיקה`, `Also send to ${shareTarget?.name ?? targets[0].name}`)}
+                {shareTarget?.always ? <span className="block text-xs text-muted">{L(lang, "תמיד (אפשר לשנות בהגדרות)", "Always (change in settings)")}</span> : null}
+              </span>
+              <input
+                type="checkbox"
+                className="h-6 w-6 accent-[rgb(var(--coral))]"
+                checked={!!share}
+                onChange={(e) => {
+                  if (!e.target.checked) return setShare(null);
+                  const always = targets.find((t) => t.always);
+                  if (always) return setShare({ tokenId: always.id, consent: null });
+                  setConsentFor(targets[0].id); // explicit consent first — nothing is sent without it
+                }}
+              />
+            </label>
+          )}
           <div className="grid grid-cols-[1fr_2fr] gap-3">
             <Button variant="secondary" size="lg" onClick={() => setStage({ s: "preview" })}>
               {L(lang, "חזרה", "Back")}
@@ -305,6 +357,39 @@ export default function PhotoFlow({ lang, slot }: { lang: Lang; slot: Slot | nul
             <Button size="lg" onClick={analyze} data-testid="photo-analyze">
               {L(lang, "נתח את הארוחה", "Analyse meal")}
             </Button>
+          </div>
+        </div>
+      )}
+
+      {consentFor && (
+        <div className="fixed inset-0 z-[60] flex items-end justify-center bg-ink/50 sm:items-center" role="dialog" aria-modal="true" aria-labelledby="consent-title" data-testid="consent-sheet">
+          <div className="max-h-[90vh] w-full max-w-[520px] overflow-y-auto rounded-t-hero bg-surface p-5 shadow-lift sm:rounded-hero">
+            {(() => {
+              const t = targets.find((x) => x.id === consentFor) ?? targets[0];
+              const c = photoConsent(t.name);
+              return (
+                <>
+                  <h2 id="consent-title" className="text-lg font-bold">{c.title}</h2>
+                  {targets.length > 1 && (
+                    <div className="mt-3 flex flex-wrap gap-2" role="radiogroup">
+                      {targets.map((x) => (
+                        <button key={x.id} type="button" role="radio" aria-checked={x.id === t.id} onClick={() => setConsentFor(x.id)} className={`min-h-11 rounded-pill px-4 text-sm font-semibold ${x.id === t.id ? "bg-coral-strong text-on-coral" : "border border-line"}`}>
+                          {x.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <ul className="mt-3 list-disc space-y-2 ps-5 text-sm" data-testid="consent-body">
+                    {c.body.map((b) => <li key={b}>{b}</li>)}
+                  </ul>
+                  <div className="mt-5 grid gap-2">
+                    <Button size="lg" onClick={() => { setShare({ tokenId: t.id, consent: "once" }); setConsentFor(null); }} data-testid="consent-once">{c.once}</Button>
+                    <Button size="lg" variant="secondary" onClick={() => { setShare({ tokenId: t.id, consent: "always" }); setConsentFor(null); }} data-testid="consent-always">{c.always}</Button>
+                    <Button size="lg" variant="ghost" onClick={() => { setShare(null); setConsentFor(null); }} data-testid="consent-no">{c.no}</Button>
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </div>
       )}

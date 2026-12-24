@@ -63,6 +63,13 @@ User-Agent: ${ASSISTANT_USER_AGENT}
         <li>אחרי השמירה: קוראים ל-get_briefing. החיבור הזה זהה לחיבור במפתח ידני: אותן הרשאות, אותו ניתוק ואותו תיעוד.</li>
       </ul>
 
+      <h2 id="mcp" className={h2}>חיבור MCP עם OAuth (לעוזרות שתומכות ב-MCP)</h2>
+      <p className="mt-2">
+        כתובת שרת ה-MCP: <span className="ltr font-mono">/api/mcp</span> (Streamable HTTP, תשובות JSON). העוזרת מוצאת את פרטי ההתחברות לבד (
+        <span className="ltr font-mono">/.well-known/oauth-protected-resource</span>), נרשמת (Dynamic Client Registration), והמשתמש מאשר במסך ההסכמה של FitPilot. מתקבל
+        מפתח רגיל עם ההרשאות המינימליות — אותו סוג חיבור, אותו ניתוק ואותו תיעוד. אפשר גם לשלוח מפתח FitPilot קיים בכותרת Authorization: Bearer.
+      </p>
+
       <h2 className={h2}>1. שמירת המפתח (מפתח ידני, למתקדמים)</h2>
       <ul className="mt-2 list-disc space-y-1 ps-5">
         <li>
