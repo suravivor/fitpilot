@@ -30,7 +30,7 @@ export default async function ConnectPage() {
         <section className="space-y-4">
           <ul className="space-y-2 rounded-card bg-surface p-4 text-sm leading-relaxed shadow-lift">
             <li>Instinct יכולה לענות לפי הנתונים האמיתיים שלך ב-FitPilot: כמה חלבון נשאר, מה האימון הבא, איך עבר השבוע.</li>
-            <li>היא יכולה להציע רישומים ותיקונים, וכל אחד נשמר רק אחרי שתאשרו אותו בתוך FitPilot.</li>
+            <li>מה שאישרתם לה בצ'אט (וגם מים, משקל והיקף שדיווחתם) נרשם מיד, ואפשר לבטל או לערוך אותו ב-FitPilot. הערכות תמונה לא ודאיות ומנות שנראות כפולות מחכות לאישור שלכם כאן.</li>
             <li>אפשר לבטל את החיבור בכל רגע, והחשבון והנתונים לא נפגעים.</li>
           </ul>
           <Link href="/login?next=/connect" className="flex h-12 items-center justify-center rounded-[14px] bg-coral-strong font-semibold text-on-coral" data-testid="connect-login">

@@ -35,15 +35,19 @@ beforeAll(async () => {
   }
   await db.prepare(`INSERT INTO users (id, email, password_hash) VALUES (?, 'q@t', 'x')`).bind(U).run();
   await db.prepare(`INSERT INTO user_profiles (user_id, onboarding_completed_at) VALUES (?, datetime('now'))`).bind(U).run();
-  const t = await createToken(db, U, "q", ["propose:water"], 30);
+  const t = await createToken(db, U, "q", ["propose:water", "propose:meal"], 30);
   if (!t.ok) throw new Error("token");
   key = t.token;
 }, 60_000);
 afterAll(async () => { await mf?.dispose(); });
 
+// A meal NOT confirmed in chat still waits for the app (since 2026-12-24 water is saved as the user's own report).
 const propose = async (crid: string) => {
-  const r = await handleTool(new Request(`${APP}/api/connect/v1/tools/propose_water`, { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify({ clientRequestId: crid, ml: 250 }) }), "propose_water");
-  return ((await r.json()) as { proposal: { proposalId: string } }).proposal.proposalId;
+  const meal = { clientRequestId: crid, mealSlot: "lunch", items: [{ name: `מנה ${crid}`, grams: 100, origin: "reported", manual: { calories: 100, protein: 5, carbs: 10, fat: 3 } }] };
+  const r = await handleTool(new Request(`${APP}/api/connect/v1/tools/propose_meal`, { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify(meal) }), "propose_meal");
+  const j = (await r.json()) as { proposal: { proposalId: string; status: string } };
+  if (j.proposal.status !== "pending") throw new Error("fixture must be pending");
+  return j.proposal.proposalId;
 };
 const decide = (id: string, origin: string | null, decision = "approve") =>
   decideRoute.POST(new Request(`${APP}/api/connect/manage/proposals/${id}`, { method: "POST", headers: { "content-type": "application/json", ...(origin ? { origin } : {}) }, body: JSON.stringify({ decision }) }), { params: { id } });

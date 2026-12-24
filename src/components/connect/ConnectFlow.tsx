@@ -259,7 +259,7 @@ export default function ConnectFlow({
     <section className="mb-5 rounded-card bg-surface p-4 shadow-lift">
       {!hideTitle && <h2 className="mb-1 text-lg font-bold">{hasVerified ? "Instinct מחוברת ל-FitPilot" : "חיבור Instinct ל-FitPilot"}</h2>}
       <p className="mb-4 text-sm text-muted">
-        Instinct תוכל לראות את הנתונים שלך ולהציע רישומים. שום דבר לא נשמר עד שתאשרו אותו כאן, ואפשר לנתק בלחיצה אחת בכל רגע.
+        Instinct תוכל לראות את הנתונים שלך ולהציע רישומים. מה שאישרתם לה בצ'אט נרשם, ואפשר לבטל או לערוך אותו כאן. הערכות תמונה לא ודאיות ומנות שנראות כפולות מחכות לאישור שלכם באפליקציה. אפשר לנתק בלחיצה אחת בכל רגע.
       </p>
       <ul className="mb-4 list-disc space-y-1 ps-5 text-xs text-muted" data-testid="connect-clarifications">
         {USER_CLARIFICATIONS.map((c) => <li key={c}>{c}</li>)}

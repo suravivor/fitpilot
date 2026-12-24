@@ -191,11 +191,12 @@ describe("backward compatibility and other tools", () => {
     expect(m.approval).toBeNull();
     expect(m.expires_at).toBeNull();
   });
-  it("13. other Connect write tools are unchanged (water still waits for approval)", async () => {
+  it("13. water is the user's own report: saved at once as self_reported (2026-12-24), never as auto_policy", async () => {
     const r = await propose({ clientRequestId: "ctx-test-water1", ml: 250 }, "propose_water");
     expect(r.status).toBe(201);
-    expect(r.body.approvalRequired).toBe(true);
-    expect(r.body.proposal.status).toBe("pending");
+    expect(r.body.approvalRequired).toBe(false);
+    expect(r.body.proposal.status).toBe("auto_saved");
+    expect(r.body.proposal.saveMode).toBe("self_reported");
   });
   it("14. the same clientRequestId again → the same record, no duplicate context; different content → 409", async () => {
     const body = ctx("idem", { domains: ["water"] });

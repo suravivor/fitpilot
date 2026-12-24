@@ -63,10 +63,10 @@ const moveInput = z.object({
 });
 
 export const PROPOSE_TOOLS: ProposeTool[] = [
-  { name: "propose_meal", scope: "propose:meal", method: "POST", kind: "meal", input: proposalSchemas.meal, summary: "Propose a new meal. Saved only after the user approves it in FitPilot. Mark each item's origin (database/reported/photo_estimate/text_estimate)." },
-  { name: "propose_water", scope: "propose:water", method: "POST", kind: "water", input: proposalSchemas.water, summary: "Propose adding water (ml). Saved only after approval." },
-  { name: "propose_weight", scope: "propose:weight", method: "POST", kind: "weight", input: proposalSchemas.weight, summary: "Propose a weigh-in (kg) and/or a waist measurement (waistCm) — e.g. answers to the weekly check-in. At least one is required. Saved only after approval." },
-  { name: "propose_workout", scope: "propose:workout", method: "POST", kind: "workout", input: proposalSchemas.workout, summary: "Propose a completed workout (with sets, or a free-text summary with name/duration). Saved only after approval." },
+  { name: "propose_meal", scope: "propose:meal", method: "POST", kind: "meal", input: proposalSchemas.meal, summary: "Propose a new meal. Always send mealSlot (and date if not today). Saved at once when the user confirmed these exact values in chat (confirmedInChat: true); otherwise — and for uncertain photo estimates or a similar entry already logged — the user decides in FitPilot. Mark each item's origin (database/reported/photo_estimate/text_estimate)." },
+  { name: "propose_water", scope: "propose:water", method: "POST", kind: "water", input: proposalSchemas.water, summary: "Add water (ml) the user reported. Saved at once as the user's own report (undoable in FitPilot)." },
+  { name: "propose_weight", scope: "propose:weight", method: "POST", kind: "weight", input: proposalSchemas.weight, summary: "Propose a weigh-in (kg) and/or a waist measurement (waistCm) — e.g. answers to the weekly check-in. At least one is required. Saved at once as the user's own report, unless the weight jumps >3 kg or a same-day entry exists (then the user decides in FitPilot)." },
+  { name: "propose_workout", scope: "propose:workout", method: "POST", kind: "workout", input: proposalSchemas.workout, summary: "Propose a completed workout (with sets, or a free-text summary with name/duration). Saved at once when the user confirmed it in chat (confirmedInChat: true); otherwise after approval in FitPilot." },
   {
     name: "propose_edit_entry",
     scope: "propose:edit",

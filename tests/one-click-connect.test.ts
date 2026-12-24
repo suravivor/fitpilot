@@ -140,18 +140,18 @@ describe("pairing → shared connection layer", () => {
     expect(await P.redeemPairing(db, code)).toEqual({ ok: false, code: "INVALID_CODE" });
   });
 
-  it("a proposal from the paired assistant is only a proposal: nothing saved until the user approves in the app", async () => {
+  it("a meal the user did NOT confirm in chat is only a proposal: nothing saved until the user approves in the app", async () => {
+    const meal = { clientRequestId: "pair-meal-1", mealSlot: "lunch", items: [{ name: "סלט", grams: 150, origin: "reported", manual: { calories: 150, protein: 4, carbs: 12, fat: 9 } }] };
     const res = await handleTool(
-      new Request(`${ORIGIN}/api/connect/v1/tools/propose_water`, { method: "POST", headers: { authorization: `Bearer ${tokenKey}`, "content-type": "application/json" }, body: JSON.stringify({ clientRequestId: "pair-water-1", ml: 250 }) }),
-      "propose_water"
+      new Request(`${ORIGIN}/api/connect/v1/tools/propose_meal`, { method: "POST", headers: { authorization: `Bearer ${tokenKey}`, "content-type": "application/json" }, body: JSON.stringify(meal) }),
+      "propose_meal"
     );
     expect(res.status).toBe(201);
     const body = (await res.json()) as any;
-    expect(JSON.stringify(body)).toMatch(/pending/);
-    const prop = await db.prepare(`SELECT status, token_id FROM assistant_proposals WHERE user_id = ? AND kind = 'water'`).bind(A).first<any>();
+    expect(body.approvalRequired).toBe(true);
+    const prop = await db.prepare(`SELECT status, token_id FROM assistant_proposals WHERE user_id = ? AND kind = 'meal'`).bind(A).first<any>();
     expect(prop).toEqual({ status: "pending", token_id: tokenId });
-    const water = await db.prepare(`SELECT COALESCE(SUM(water_ml), 0) AS ml FROM habit_logs WHERE user_id = ?`).bind(A).first<any>();
-    expect(water.ml).toBe(0);
+    expect((await db.prepare(`SELECT COUNT(*) AS n FROM meals WHERE user_id = ?`).bind(A).first<any>()).n).toBe(0);
   });
 
   it("the default connection cannot save context or edit entries (403 missing scope)", async () => {
@@ -323,7 +323,8 @@ describe("message and screen", () => {
     expect(OC.mmss(61)).toBe("1:01");
     const sum = OC.permissionSummary(PAIRING_DEFAULT_SCOPES);
     expect(sum).toHaveLength(3);
-    expect(sum.join(" ")).toContain("רק אחרי שתאשרו");
+    expect(sum.join(" ")).toContain("שאישרתם לה בצ'אט");
+    expect(sum.join(" ")).toContain("הערכות תמונה לא ודאיות מחכות לאישור");
   });
 
   it("first paint of the connection screen: one-click is the main button; the manual key is hidden under 'advanced'; nothing is created on load", () => {

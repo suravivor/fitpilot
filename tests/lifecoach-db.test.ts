@@ -69,7 +69,7 @@ describe("Life Coach on a real schema", () => {
     expect(lc.prompt).toEqual({ mode: "baseline", needWeight: false, needWaist: true });
   });
 
-  it("assistant proposes waist (and weight) → nothing saved until approved in-app", async () => {
+  it("assistant reports waist → saved at once as the user's own report (self_reported, 2026-12-24), undoable", async () => {
     const tok = await createToken(db, U, "Instinct", ["propose:weight", "read:proposals"], 30, new Date("2026-12-05T08:00:00Z"));
     if (!tok.ok) throw new Error("token");
     const res = await handleTool(
@@ -81,13 +81,11 @@ describe("Life Coach on a real schema", () => {
       "propose_weight"
     );
     expect(res.status).toBe(201);
-    const body = (await res.json()) as { proposal: { proposalId: string; preview: { waistCm: number; kg: number | null } } };
+    const body = (await res.json()) as { approvalRequired: boolean; proposal: { proposalId: string; saveMode: string; preview: { waistCm: number; kg: number | null } } };
     expect(body.proposal.preview.waistCm).toBe(88);
     expect(body.proposal.preview.kg).toBeNull();
-    const before = await db.prepare(`SELECT COUNT(*) AS n FROM body_measurements WHERE user_id = ?`).bind(U).first<{ n: number }>();
-    expect(before?.n).toBe(0);
-    const ok = await decideProposal(db, { userId: U, tz: "Asia/Jerusalem", locale: "he" } as never, body.proposal.proposalId, "approve");
-    expect(ok.ok).toBe(true);
+    expect(body.approvalRequired).toBe(false);
+    expect(body.proposal.saveMode).toBe("self_reported");
     const after = await db.prepare(`SELECT value_cm FROM body_measurements WHERE user_id = ? AND measurement_type = 'waist'`).bind(U).first<{ value_cm: number }>();
     expect(after?.value_cm).toBe(88);
   });

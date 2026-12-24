@@ -50,11 +50,12 @@ export default function GuidePage() {
 Content-Type: application/json
 User-Agent: ${ASSISTANT_USER_AGENT}
 
-{"code":"XXXX-XXXX"}`}</code>
+{"code":"XXXX-XXXX","assistantName":"אודיה"}`}</code>
       <ul className="mt-2 list-disc space-y-1 ps-5">
         <li>
           התשובה (201) מכילה את המפתח פעם אחת בלבד. העוזרת שומרת אותו ב-Vault בפריט בשם <b className="ltr">{VAULT_ITEM_NAME}</b>, ולא כותבת אותו בצ&apos;אט.
         </li>
+        <li>assistantName (לא חובה): השם של העוזרת, כפי שיופיע למשתמש במסכי האישור.</li>
         <li>תשובה 400 זהה לקוד שגוי, שפג, שבוטל או שכבר שימש: מבקשים מהמשתמש ללחוץ שוב על החיבור.</li>
         <li>
           כדאי לשלוח תמיד User-Agent מזהה (למשל <span className="ltr">{ASSISTANT_USER_AGENT}</span>): Cloudflare עלולה לחסום User-Agent ברירת מחדל של סקריפט (שגיאה 1010) לפני שהבקשה מגיעה ל-FitPilot.

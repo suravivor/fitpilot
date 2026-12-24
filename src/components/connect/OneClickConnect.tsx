@@ -42,7 +42,7 @@ export function permissionSummary(scopes: string[]): string[] {
   const has = (p: string) => scopes.some((s) => s.startsWith(p));
   const out: string[] = [];
   if (has("read:")) out.push("לראות את הנתונים שלך ב-FitPilot (תזונה, אימונים, משקל, יעדים)");
-  if (has("propose:")) out.push("להציע רישומים חדשים — כל אחד נשמר רק אחרי שתאשרו אותו באפליקציה");
+  if (has("propose:")) out.push("לרשום מה שאישרתם לה בצ'אט (אפשר לבטל ולערוך כאן). הערכות תמונה לא ודאיות מחכות לאישור שלכם");
   if (scopes.includes("report:delivery")) out.push("לתאם תזכורות, כדי שלא תקבלו את אותה תזכורת פעמיים");
   return out;
 }

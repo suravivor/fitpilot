@@ -118,11 +118,24 @@ export async function handleTool(req: Request, name: string): Promise<Response> 
       return withDebug(cerror("IDEMPOTENCY_CONFLICT", 409, { message: "clientRequestId already used with different content" }));
     }
     const autoSaved = outcome.row.status === "auto_saved";
+    const pub = publicProposal(outcome.row);
+    const SAVED_MSG: Record<string, string> = {
+      auto_policy:
+        "Saved to the coach's context under FitPilot's domain policy (fitness/nutrition/sleep/water), marked as coming from you, not as user-approved and not as a measurement. In effect from startsAt until endsAt.",
+      chat_confirmed: "Saved: the user confirmed these values in the chat. Tell them it is logged and that they can undo or edit it in FitPilot.",
+      self_reported: "Saved: the user's own reported number. Tell them it is logged and that they can undo it in FitPilot.",
+    };
+    const pendingMsg =
+      pub.possibleDuplicates.length > 0
+        ? "Pending: a similar entry already exists that day (see possibleDuplicates). The user chooses in FitPilot: replace it, merge into it, or add anyway. Nothing has been saved yet."
+        : outcome.row.status === "failed"
+          ? "Not saved: the write failed. Check proposal.error."
+          : "Pending: the user must approve this inside FitPilot. Nothing has been saved yet. Check get_proposals for the result.";
     if (outcome.kind === "created") {
-      await db.batch([auditStatement(db, { ...base, kind: "propose", status: "ok", detail: `${propose!.kind} ${autoSaved ? "auto_saved" : "pending"}` }), markUsedStatement(db, token.id)]);
+      await db.batch([auditStatement(db, { ...base, kind: "propose", status: "ok", detail: `${propose!.kind} ${autoSaved ? (pub.saveMode ?? "auto_saved") : outcome.row.status}` }), markUsedStatement(db, token.id)]);
       const pid = outcome.row.id;
       // Push goes out after the response; it never blocks or fails the proposal. Nothing to approve → no push.
-      if (!autoSaved) await runInBackground(notifyProposal(getDb(), token.userId, viewer.tz, pid).catch(() => undefined));
+      if (outcome.row.status === "pending") await runInBackground(notifyProposal(getDb(), token.userId, viewer.tz, pid).catch(() => undefined));
     }
     return withDebug(
       cjson(
@@ -130,11 +143,9 @@ export async function handleTool(req: Request, name: string): Promise<Response> 
           ok: true,
           tool: name,
           duplicateRequest: outcome.kind === "existing",
-          approvalRequired: !autoSaved,
-          message: autoSaved
-            ? "Saved to the coach's context under FitPilot's domain policy (fitness/nutrition/sleep/water), marked as coming from you, not as user-approved and not as a measurement. In effect from startsAt until endsAt."
-            : "Pending: the user must approve this inside FitPilot. Nothing has been saved yet. Check get_proposals for the result.",
-          proposal: publicProposal(outcome.row),
+          approvalRequired: outcome.row.status === "pending",
+          message: autoSaved ? (SAVED_MSG[pub.saveMode ?? "auto_policy"] ?? SAVED_MSG.auto_policy) : pendingMsg,
+          proposal: pub,
         },
         outcome.kind === "created" ? 201 : 200
       )

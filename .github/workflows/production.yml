@@ -1,6 +1,6 @@
 # FitPilot — Production deploy: branch main → Cloudflare Pages project "fitpilot", production branch "main"
 # (https://fitpilot.pages.dev). MANUAL ONLY (Actions → this workflow → Run workflow, on branch main), and only for
-# the exact build Raviv approved. Order: verified full backup → only pending migrations (0017) → data check →
+# the exact build Raviv approved. Order: verified full backup → only pending migrations (0018) → data check →
 # build → deploy → live check. Never runs on push.
 name: Production deploy (main → fitpilot.pages.dev) — manual, approved build only
 
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       approved_build:
-        description: "Exact build Raviv approved (must be oneclick-202612210730)"
+        description: "Exact build Raviv approved (must be thursday-202612241900)"
         required: true
       confirm:
         description: "Type DEPLOY-PRODUCTION"
@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  BUILD_ID: oneclick-202612210730
+  BUILD_ID: thursday-202612241900
   PROD_DB: fitpilot_db_preview
   PROD_D1_ID: 8bb17311-926c-4dcf-bb56-f09c9332218e
   PREVIEW_D1_ID: ${{ vars.PREVIEW_D1_ID }}
@@ -103,7 +103,7 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
-      - name: "Apply ONLY pending migrations (expected: 0017_connect_pairings.sql)"
+      - name: "Apply ONLY pending migrations (expected: 0018_proposal_save_mode.sql)"
         run: ${WR} d1 migrations apply ${PROD_DB} --remote
 
       - name: Verify migrations and data AFTER

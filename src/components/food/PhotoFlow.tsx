@@ -15,6 +15,7 @@ import { slotNow, type Slot } from "./types";
 type Stage =
   | { s: "pick" }
   | { s: "preview" }
+  | { s: "portion" }
   | { s: "analyzing" }
   | { s: "review"; analysis: Analysis; photoId: string | null; via: "photo" | "text" }
   | { s: "failed"; reason: "ANALYSIS_FAILED" | "NOT_FOOD" | "NETWORK" | "DAILY_LIMIT" }
@@ -25,6 +26,14 @@ type Stage =
 // photo for the vision model. 1024px still exceeds what the vision models see
 // (Gemma works at ~896px), so food recognition is not meaningfully affected.
 const MAX_SIDE = 1024;
+
+/** Asked BEFORE the estimate: whose plate it is and how much of it was eaten. The estimate is scaled by it. */
+export type Serving = "personal" | "shared";
+export const PORTIONS: Array<{ value: number; he: string; en: string }> = [
+  { value: 1, he: "שלם", en: "All" },
+  { value: 0.5, he: "חצי", en: "Half" },
+  { value: 1 / 3, he: "שליש", en: "A third" },
+];
 const TARGET_BYTES = 350 * 1024;
 
 async function processImage(img: HTMLImageElement, rotation: number, zoom: number): Promise<Blob> {
@@ -65,6 +74,8 @@ export default function PhotoFlow({ lang, slot }: { lang: Lang; slot: Slot | nul
   const [ask, confirmNode] = useConfirm();
   const [text, setText] = useState("");
   const [listening, setListening] = useState(false);
+  const [serving, setServing] = useState<Serving>("personal");
+  const [portion, setPortion] = useState(1);
   const initialSlot = slot ?? slotNow();
 
   useEffect(() => {
@@ -106,6 +117,8 @@ export default function PhotoFlow({ lang, slot }: { lang: Lang; slot: Slot | nul
       setProcessedUrl(URL.createObjectURL(blob));
       const fd = new FormData();
       fd.append("photo", blob, "meal.jpg");
+      fd.append("serving", serving);
+      fd.append("portion", String(portion));
       const res = await fetch("/api/meal-photo", { method: "POST", body: fd });
       if (res.status === 429) return setStage({ s: "failed", reason: "DAILY_LIMIT" });
       if (!res.ok) return setStage({ s: "failed", reason: "NETWORK" });
@@ -236,7 +249,60 @@ export default function PhotoFlow({ lang, slot }: { lang: Lang; slot: Slot | nul
             <Button variant="secondary" size="lg" onClick={() => camRef.current?.click()}>
               {L(lang, "צלם שוב", "Retake")}
             </Button>
-            <Button size="lg" onClick={analyze}>
+            <Button size="lg" onClick={() => setStage({ s: "portion" })} data-testid="photo-next">
+              {L(lang, "המשך", "Continue")}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {stage.s === "portion" && (
+        <div className="animate-rise space-y-5" data-testid="photo-portion">
+          <fieldset>
+            <legend className="mb-2 font-semibold">{L(lang, "של מי המנה?", "Whose plate is it?")}</legend>
+            <div className="grid grid-cols-2 gap-2">
+              {([
+                ["personal", L(lang, "מנה אישית", "My own plate")],
+                ["shared", L(lang, "למרכז השולחן", "Shared, for the table")],
+              ] as Array<[Serving, string]>).map(([v, label]) => (
+                <button
+                  key={v}
+                  type="button"
+                  aria-pressed={serving === v}
+                  onClick={() => setServing(v)}
+                  data-testid={`serving-${v}`}
+                  className={`min-h-14 rounded-[14px] px-3 text-[15px] font-semibold transition active:scale-[.97] touch-manipulation ${serving === v ? "bg-coral-strong text-on-coral" : "border border-line bg-surface"}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend className="mb-2 font-semibold">
+              {serving === "shared" ? L(lang, "כמה מהמגש אכלת?", "How much of the dish did you eat?") : L(lang, "כמה מהצלחת אכלת?", "How much of the plate did you eat?")}
+            </legend>
+            <div className="grid grid-cols-3 gap-2">
+              {PORTIONS.map((p) => (
+                <button
+                  key={p.he}
+                  type="button"
+                  aria-pressed={Math.abs(portion - p.value) < 0.01}
+                  onClick={() => setPortion(p.value)}
+                  data-testid={`portion-${p.en}`}
+                  className={`min-h-14 rounded-[14px] px-3 text-[15px] font-semibold transition active:scale-[.97] touch-manipulation ${Math.abs(portion - p.value) < 0.01 ? "bg-coral-strong text-on-coral" : "border border-line bg-surface"}`}
+                >
+                  {L(lang, p.he, p.en)}
+                </button>
+              ))}
+            </div>
+            <p className="mt-2 text-xs text-muted">{L(lang, "ההערכה תחושב רק לפי מה שאכלת. אפשר לתקן כל רכיב אחר כך.", "The estimate counts only what you ate. You can adjust every item next.")}</p>
+          </fieldset>
+          <div className="grid grid-cols-[1fr_2fr] gap-3">
+            <Button variant="secondary" size="lg" onClick={() => setStage({ s: "preview" })}>
+              {L(lang, "חזרה", "Back")}
+            </Button>
+            <Button size="lg" onClick={analyze} data-testid="photo-analyze">
               {L(lang, "נתח את הארוחה", "Analyse meal")}
             </Button>
           </div>

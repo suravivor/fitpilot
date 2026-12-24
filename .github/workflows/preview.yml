@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  BUILD_ID: oneclick-202612210730
+  BUILD_ID: thursday-202612241900
   PROD_D1_ID: 8bb17311-926c-4dcf-bb56-f09c9332218e
   PREVIEW_D1_ID: ${{ vars.PREVIEW_D1_ID }}
   CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -57,7 +57,7 @@ jobs:
           [ "$(grep -c "${PROD_D1_ID}" wrangler.toml)" = "1" ] || { echo "::error::Unexpected Production database references in wrangler.toml"; exit 1; }
           grep -A3 'env.preview.d1_databases' wrangler.toml
 
-      - name: Migrations (all, 0001–0017) on the isolated Preview database only
+      - name: Migrations (all, 0001–0018) on the isolated Preview database only
         run: npx --yes wrangler@4.170.0 d1 migrations apply fitpilot_db_isolated_preview --remote --env preview
 
       - name: Build

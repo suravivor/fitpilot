@@ -152,7 +152,14 @@ export type RedeemResult =
  * The assistant's one-time exchange. Unknown, malformed, expired, cancelled and already-used codes are
  * indistinguishable (INVALID_CODE). The claim is a single atomic UPDATE, so exactly one caller wins a code.
  */
-export async function redeemPairing(db: D1Database, rawCode: unknown, now = new Date()): Promise<RedeemResult> {
+/** The assistant's display name (e.g. "אודיה"), so approval screens say who it is rather than the platform name. */
+export function cleanAssistantName(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const s = raw.replace(/[\u0000-\u001f<>]/g, "").replace(/\s+/g, " ").trim().slice(0, 40);
+  return s.length >= 1 ? s : null;
+}
+
+export async function redeemPairing(db: D1Database, rawCode: unknown, now = new Date(), assistantName?: unknown): Promise<RedeemResult> {
   const norm = normalizeCode(rawCode);
   if (!norm) return { ok: false, code: "INVALID_CODE" };
   const claimed = await db
@@ -165,7 +172,9 @@ export async function redeemPairing(db: D1Database, rawCode: unknown, now = new 
     .first<{ id: string; user_id: string; name: string; scopes: string; token_days: number }>();
   if (!claimed) return { ok: false, code: "INVALID_CODE" };
   const scopes = parseScopes(claimed.scopes);
-  const t = await createToken(db, claimed.user_id, claimed.name, scopes, Number(claimed.token_days), now, "pairing");
+  // The name the user chose stays; the platform default ("Instinct") gives way to the assistant's own name.
+  const name = claimed.name === "Instinct" ? cleanAssistantName(assistantName) ?? claimed.name : claimed.name;
+  const t = await createToken(db, claimed.user_id, name, scopes, Number(claimed.token_days), now, "pairing");
   if (!t.ok) {
     // Hand the code back (still within its 10 minutes) so the user can free a slot and the assistant can retry.
     await db.prepare(`UPDATE connect_pairings SET redeemed_at = NULL WHERE id = ? AND token_id IS NULL`).bind(claimed.id).run();
@@ -173,7 +182,7 @@ export async function redeemPairing(db: D1Database, rawCode: unknown, now = new 
   }
   await db.batch([
     db.prepare(`UPDATE connect_pairings SET token_id = ? WHERE id = ?`).bind(t.id, claimed.id),
-    auditStatement(db, { userId: claimed.user_id, tokenId: t.id, tokenName: claimed.name, tool: "pair_redeem", kind: "token", status: "ok" }),
+    auditStatement(db, { userId: claimed.user_id, tokenId: t.id, tokenName: name, tool: "pair_redeem", kind: "token", status: "ok" }),
   ]);
-  return { ok: true, userId: claimed.user_id, tokenId: t.id, token: t.token, name: claimed.name, scopes, expiresAt: t.expiresAt };
+  return { ok: true, userId: claimed.user_id, tokenId: t.id, token: t.token, name, scopes, expiresAt: t.expiresAt };
 }

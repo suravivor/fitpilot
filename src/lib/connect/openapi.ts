@@ -53,7 +53,7 @@ export function openApiDocument(baseUrl: string) {
         summary:
           "One-click connection: exchange the ONE-TIME code the user sent you (valid 10 minutes, single use) for an assistant key. No Authorization header. Keep the returned key only in your secure Vault item 'FitPilot' (never in chat), send it as Authorization: Bearer on every tool call, and send a User-Agent such as FitPilot-Assistant/1.0.",
         security: [],
-        requestBody: { required: true, content: { "application/json": { schema: { type: "object", properties: { code: { type: "string", example: "K7M4-QX9P" } }, required: ["code"] } } } },
+        requestBody: { required: true, content: { "application/json": { schema: { type: "object", properties: { code: { type: "string", example: "K7M4-QX9P" }, assistantName: { type: "string", example: "אודיה", description: "Your display name, shown to the user on approval screens (max 40)." } }, required: ["code"] } } } },
         responses: {
           "201": { description: "Key issued (shown once)", content: { "application/json": { example: { ok: true, data: { token: "fpc_…", tokenType: "Bearer", expiresAt: "2027-03-21T06:00:00.000Z", scopes: ["read:today"], connectionName: "Instinct" } } } } },
           "400": { description: "Wrong, expired, cancelled or already used code (always the same response).", content: { "application/json": { schema: err } } },

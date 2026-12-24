@@ -36,6 +36,6 @@ export function pairingMessage(baseUrl: string, code: string): string {
   return [
     `חיבור FitPilot (אפליקציית הכושר והתזונה שלי). קוד חיבור חד-פעמי: ${code} (בתוקף 10 דקות).`,
     `הוראות לעוזרת: ${base}${GUIDE_PATH}#pair`,
-    `שלחי POST ל-${base}${PAIR_PATH} עם {"code":"${code}"} ועם User-Agent: ${ASSISTANT_USER_AGENT}, שמרי את המפתח שתקבלי ב-Vault בשם "${VAULT_ITEM_NAME}" (לא בצ'אט), ואז קראי get_briefing ואמרי לי בקצרה מה קיבלת.`,
+    `שלחי POST ל-${base}${PAIR_PATH} עם {"code":"${code}","assistantName":"<השם שלך>"} ועם User-Agent: ${ASSISTANT_USER_AGENT}, שמרי את המפתח שתקבלי ב-Vault בשם "${VAULT_ITEM_NAME}" (לא בצ'אט), ואז קראי get_briefing ואמרי לי בקצרה מה קיבלת.`,
   ].join("\n");
 }

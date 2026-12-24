@@ -10,6 +10,9 @@ export type PreviewProposal = {
   createdAt: string;
   expiresAt: string;
   assistant?: string | null;
+  saveMode?: string | null;
+  canUndo?: boolean;
+  entityId?: string | null;
 };
 
 const KIND: Record<string, string> = { meal: "ארוחה", water: "מים", weight: "משקל", workout: "אימון", edit_entry: "תיקון רישום", context: "מידע למאמן" };
@@ -18,7 +21,29 @@ const CONTEXT: Record<string, string> = { constraint: "אילוץ", event: "אי
 const fmtVal = (k: string, v: unknown) => (v == null || v === "" ? "—" : k === "mealSlot" ? (SLOT[String(v)] ?? String(v)) : String(v));
 const SLOT: Record<string, string> = { breakfast: "בוקר", lunch: "צהריים", dinner: "ערב", snack: "נשנוש" };
 const ORIGIN: Record<string, string> = { database: "ממאגר FitPilot", reported: "לפי דיווח", photo_estimate: "הערכה מתמונה", text_estimate: "הערכה מתיאור" };
-export const STATUS: Record<string, string> = { pending: "ממתין לאישור", approving: "בתהליך", approved: "אושר ונשמר", rejected: "נדחה", expired: "פג תוקף", failed: "נכשל" };
+export const STATUS: Record<string, string> = {
+  pending: "ממתין לאישור",
+  approving: "בתהליך",
+  approved: "אושר ונשמר",
+  auto_saved: "נשמר",
+  undone: "בוטל",
+  rejected: "נדחה",
+  expired: "פג תוקף",
+  failed: "נכשל",
+};
+/** How a saved proposal got in — always in Hebrew, never the internal code. */
+export const SAVE_MODE: Record<string, string> = {
+  user_approved: "אישרת באפליקציה",
+  chat_confirmed: "אישרת בצ'אט",
+  self_reported: "דיווח שלך",
+  auto_policy: "נשמר אוטומטית לפי ההגדרה (לא אישרת ידנית)",
+};
+/** The status line under a decided proposal, e.g. "נשמר · אישרת בצ'אט". */
+export function statusLine(status: string, saveMode?: string | null): string {
+  const base = STATUS[status] ?? "עודכן";
+  return (status === "approved" || status === "auto_saved") && saveMode && SAVE_MODE[saveMode] ? `${STATUS.auto_saved} · ${SAVE_MODE[saveMode]}` : base;
+}
+const DOMAIN: Record<string, string> = { fitness: "כושר", nutrition: "תזונה", sleep: "שינה", water: "מים", work: "עבודה", health: "בריאות", travel: "נסיעה", family: "משפחה" };
 
 export function kindLabel(k: string) {
   return KIND[k] ?? k;
@@ -57,15 +82,21 @@ export function ProposalPreview({ p }: { p: PreviewProposal }) {
       )}
       {p.kind === "context" && (
         <div className="rounded-[14px] bg-paper p-3" data-testid="context-preview">
-          <div className="text-xs text-muted">{CONTEXT[v.type] ?? v.type}{v.date ? ` · ${v.date}` : ""}</div>
+          <div className="text-xs text-muted">
+            {CONTEXT[v.type] ?? "מידע"}
+            {v.date ? ` · ${v.date}` : ""}
+            {Array.isArray(v.domains) && v.domains.length ? ` · ${(v.domains as string[]).map((d) => DOMAIN[d] ?? d).join(", ")}` : ""}
+            {v.endsAt ? ` · בתוקף עד ${String(v.endsAt).slice(0, 10)}` : ""}
+          </div>
           <div className="mt-0.5 font-medium">{v.text}</div>
           <p className="mt-1 text-xs text-muted">באישור, המאמן יזכור את זה ויתחשב בזה בהמלצות. אפשר למחוק את זה מ&quot;מה המאמן זוכר&quot; בהגדרות.</p>
         </div>
       )}
       {p.kind === "meal" && (
         <>
-          <div className="font-semibold">
-            {v.mealSlot ? SLOT[v.mealSlot] ?? v.mealSlot : "ארוחה"} · {v.date}
+          <div className="font-semibold" data-testid="meal-preview-head">
+            {v.mealSlot ? SLOT[v.mealSlot] ?? v.mealSlot : "ארוחה"}
+            {v.mealSlot && v.mealSlotInferred ? <span className="text-xs font-normal text-muted"> (לפי שעת הדיווח)</span> : null} · {v.date}
             {v.name ? ` · ${v.name}` : ""}
           </div>
           <ul className="divide-y divide-line rounded-[14px] bg-paper">
@@ -130,7 +161,10 @@ export function ProposalPreview({ p }: { p: PreviewProposal }) {
       {p.possibleDuplicates.length > 0 && (
         <p className="rounded-[12px] bg-coral-soft px-3 py-2 text-xs font-medium text-coral-strong">
           {p.kind === "meal" && p.possibleDuplicates.some((d) => typeof d.name === "string")
-            ? `ייתכן שזה כבר רשום: היום כבר נרשמו ${p.possibleDuplicates.map((d) => String(d.name)).slice(0, 3).join(", ")}. בדוק לפני שאתה מאשר.`
+            ? `ייתכן שזה כבר רשום באותה ארוחה: ${p.possibleDuplicates
+                .map((d) => `${String(d.name)}${typeof d.calories === "number" ? ` (${d.calories} קק"ל)` : ""}${d.type === "pending_proposal" ? " — הצעה שעוד ממתינה" : ""}`)
+                .slice(0, 3)
+                .join(", ")}. אפשר להחליף, למזג או להוסיף בכל זאת.`
             : `ייתכן שזה כבר רשום: באותו יום יש ${p.possibleDuplicates.length} ${p.kind === "meal" ? "ארוחות" : p.kind === "weight" ? "שקילות" : "רישומים"} דומים. בדוק לפני שאתה מאשר.`}
         </p>
       )}

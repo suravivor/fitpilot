@@ -3,6 +3,7 @@ import { fail, json, withViewer } from "@/lib/api";
 import { countRecentPhotos, createPhoto, saveAnalysis } from "@/lib/repo/photos";
 import { getCorrections, matchCandidates } from "@/lib/repo/foods";
 import { analyze, detectFromPhoto } from "@/lib/food/analyze";
+import { portionFrom, scaleDetected } from "@/lib/food/portion";
 
 export const runtime = "edge";
 
@@ -41,12 +42,16 @@ export const POST = withViewer(async ({ viewer, req }) => {
     return json({ photoId: photo.id, status: "NOT_FOOD", photoStored: photo.stored === 1 });
   }
 
+  // Asked before the estimate (PhotoFlow): a shared dish or a partly eaten plate counts only the eaten part.
+  const { serving, portion } = portionFrom(form);
+  if (portion < 1) detection.parsed.items = scaleDetected(detection.parsed.items, portion);
+
   const [foods, corrections] = await Promise.all([
     matchCandidates(db, viewer.userId, detection.parsed.items.flatMap((i) => [i.name_he, i.name_en ?? ""])),
     getCorrections(db, viewer.userId, detection.parsed.items.flatMap((i) => [i.name_he, i.name_en ?? ""])),
   ]);
   const analysis = analyze(detection.parsed.items, foods, corrections, viewer.locale);
-  await saveAnalysis(db, viewer.userId, photo.id, detection.model, detection.text, { ...analysis, notes: detection.parsed.notes });
+  await saveAnalysis(db, viewer.userId, photo.id, detection.model, detection.text, { ...analysis, notes: detection.parsed.notes, serving, portion });
 
   return json({
     photoId: photo.id,
@@ -54,6 +59,8 @@ export const POST = withViewer(async ({ viewer, req }) => {
     photoStored: photo.stored === 1,
     model: detection.model,
     notes: detection.parsed.notes,
+    serving,
+    portion,
     analysis,
   });
 });

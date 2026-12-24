@@ -21,12 +21,15 @@ export async function POST(req: Request) {
   const limits: Limit[] = ip ? [{ key: `pair-ip:${ip}`, max: PAIR_IP_MAX_FAILURES }] : [];
   if (limits.length && (await isLimited(db, limits))) return cerror("RATE_LIMITED", 429);
   let code: unknown = null;
+  let assistantName: unknown = null;
   try {
-    code = ((await req.json()) as { code?: unknown } | null)?.code ?? null;
+    const b = (await req.json()) as { code?: unknown; assistantName?: unknown } | null;
+    code = b?.code ?? null;
+    assistantName = b?.assistantName ?? null;
   } catch {
     code = null;
   }
-  const r = await redeemPairing(db, code);
+  const r = await redeemPairing(db, code, new Date(), assistantName);
   if (!r.ok) {
     if (r.code === "TOO_MANY_TOKENS") return cerror("VALIDATION", 409, { reason: "TOO_MANY_CONNECTIONS", hint: "The user has 10 active connections. Ask them to disconnect one in FitPilot, then retry with the same code within 10 minutes." });
     if (limits.length) await recordFailure(db, limits);

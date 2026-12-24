@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { ArrowDown, ArrowUp, Check, CheckCheck, Clock, Loader2, MessageCircle } from "lucide-react";
 import type { AssistantItem } from "@/lib/connect/timeline";
 import { ApprovalCard } from "../connect/ApprovalCard";
-import { ProposalPreview, STATUS } from "../connect/ProposalPreview";
+import { ProposalPreview, statusLine } from "../connect/ProposalPreview";
 import { L, type Lang } from "@/lib/i18n-inline";
 import type { CoachMessage } from "@/lib/repo/coach";
 import { Pilot } from "../ui/Pilot";
@@ -75,13 +75,14 @@ function AssistantEntry({ item, lang }: { item: AssistantItem; lang: Lang }) {
           <p className="text-sm">
             {L(lang, `כבר נמסר לך: ${TOPIC_LABEL[item.topic] ?? item.topic}${item.channel === "whatsapp" ? " (בוואטסאפ)" : ""}. המאמן לא יחזור על זה היום.`, `Already delivered: ${item.topic}. The coach won't repeat it today.`)}
           </p>
-        ) : item.proposal.status === "pending" ? (
-          <ApprovalCard proposal={item.proposal} />
+        ) : item.proposal.status === "pending" || ((item.proposal.status === "approved" || item.proposal.status === "auto_saved") && item.proposal.canUndo) ? (
+          // Pending: approve / reject. Saved (also by chat confirmation): undo / edit, right here.
+          <ApprovalCard proposal={{ ...item.proposal, assistant: item.proposal.assistant ?? item.source }} />
         ) : (
           <div className="text-sm">
             <ProposalPreview p={item.proposal} />
             <p className="mt-2 text-xs font-semibold">
-              {STATUS[item.proposal.status] ?? item.proposal.status}
+              {statusLine(item.proposal.status, item.proposal.saveMode)}
               {item.proposal.status === "failed" && item.proposal.error === "CONFLICT" ? L(lang, " · הרישום השתנה מאז ההצעה, ולכן לא נשמר", " · the entry changed since") : ""}
             </p>
           </div>
