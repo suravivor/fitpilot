@@ -18,4 +18,12 @@ ok "exchange endpoint exists (GET → 405, POST only)" "405" "$(curl -s -o /dev/
 CH=$(curl -s -w '\n%{http_code}' -A "$UA" "$B/connect")
 ok "/connect answers 200" "200" "$(echo "$CH" | tail -1)"
 ok "/connect signed-out view offers sign-in back to /connect" "yes" "$(echo "$CH" | grep -q 'data-testid="connect-login"' && echo "$CH" | grep -q 'login?next=/connect' && echo yes || echo no)"
+# Four urgent items — GET only, nothing that writes (a keyless API call would record a rate-limit row, so none here).
+ok "OAuth auth-server metadata (S256)" '["S256"]' "$(curl -s -A "$UA" "$B/.well-known/oauth-authorization-server" | jv code_challenge_methods_supported)"
+ok "OAuth resource metadata → /api/mcp" "$B/api/mcp" "$(curl -s -A "$UA" "$B/.well-known/oauth-protected-resource" | jv resource)"
+ok "MCP endpoint exists (GET → 405, POST only)" "405" "$(curl -s -o /dev/null -w '%{http_code}' -A "$UA" "$B/api/mcp")"
+ok "QR landing page /q answers" "200" "$(curl -s -o /dev/null -w '%{http_code}' -A "$UA" "$B/q")"
+ok "guide documents MCP (#mcp)" "yes" "$(curl -s -A "$UA" "$B/connect/guide" | grep -q 'id="mcp"' && echo yes || echo no)"
+ok "OpenAPI documents get_photo_shares" "get_photo_shares" "$(curl -s -A "$UA" "$B/api/connect/v1/openapi" | jv 'paths./api/connect/v1/tools/get_photo_shares.get.operationId')"
+ok "consent page refuses an unknown client (no redirect)" "yes" "$(curl -s -A "$UA" "$B/oauth/authorize" | grep -q 'החיבור לא תקין' && echo yes || echo no)"
 echo "RESULT: $pass passed, $fail failed"; [ "$fail" = 0 ]
